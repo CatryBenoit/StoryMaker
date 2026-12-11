@@ -137,6 +137,23 @@ export const BUILTIN_TYPES: EntityType[] = [
       { key: 'participants', label: 'Participants', kind: 'links' },
       { key: 'consequences', label: 'Conséquences', kind: 'longtext' }
     ]
+  },
+  {
+    id: 'system',
+    name: 'Système du monde',
+    icon: '⚙️',
+    color: '#8ab0ab',
+    builtin: true,
+    sort: 8,
+    fields: [
+      { key: 'domain', label: 'Domaine', kind: 'select', options: ['Magie', 'Technologie', 'Économie', 'Politique', 'Autre'] },
+      { key: 'users', label: 'Qui l’utilise', kind: 'links' },
+      { key: 'sources', label: 'Sources', kind: 'longtext', section: 'Fonctionnement' },
+      { key: 'rules', label: 'Règles', kind: 'longtext', section: 'Fonctionnement' },
+      { key: 'limits', label: 'Limites', kind: 'longtext', section: 'Fonctionnement' },
+      { key: 'costs', label: 'Coûts', kind: 'longtext', section: 'Fonctionnement' },
+      { key: 'exceptions', label: 'Exceptions', kind: 'longtext', section: 'Fonctionnement' }
+    ]
   }
 ]
 

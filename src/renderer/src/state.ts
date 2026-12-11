@@ -25,6 +25,7 @@ export type MainView =
   | { kind: 'storyGraph' }
   | { kind: 'threads' }
   | { kind: 'knowledge' }
+  | { kind: 'tools' }
 
 export interface WorkspaceState {
   project: ProjectInfo | null

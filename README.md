@@ -32,6 +32,8 @@ npm run typecheck
 | `src/renderer/src/familyLayout.ts` | Construction et disposition de l'arbre généalogique |
 | `src/renderer/src/timelineScale.ts` | Échelle de la frise (zoom, ères repliées, graduations) |
 | `src/shared/story.ts` | Ordre de lecture avec branches, graphe de l'histoire, modèles de structure |
+| `src/shared/generators.ts` | Langues construites et générateurs (noms, villes, PNJ, rumeurs, objets) |
+| `src/shared/questionnaires.ts` | Questions guides par type et modèles de systèmes du monde |
 | `src/shared/calendar.ts` | Calendrier du monde : dates, ères, lunes, jours de la semaine, champs qui évoluent dans le temps |
 | `src/shared/types.ts` | Types partagés et liste des appels disponibles |
 | `tests/` | Tests exécutés avec le Node d'Electron |

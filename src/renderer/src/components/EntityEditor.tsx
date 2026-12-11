@@ -10,6 +10,7 @@ import { RelationsPanel } from './RelationsPanel'
 import { StateAtDate } from './StateAtDate'
 import { RichEditor } from './RichEditor'
 import { TagInput } from './TagInput'
+import { LanguageBuilder, Questionnaire } from './ToolsView'
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
@@ -208,6 +209,14 @@ export function EntityEditor({ id }: { id: string }) {
             />
           </section>
         )}
+
+        {entity.typeId === 'language' && (
+          <section className="editor-section">
+            <LanguageBuilder value={entity.fields._language} onChange={(_language) => change({ fields: { ...entity.fields, _language } })} />
+          </section>
+        )}
+
+        <Questionnaire typeId={entity.typeId} answers={entity.fields._answers} onChange={(_answers) => change({ fields: { ...entity.fields, _answers } })} />
 
         <section className="editor-section">
           <RelationsPanel entityId={id} isCharacter={entity.typeId === 'character'} />

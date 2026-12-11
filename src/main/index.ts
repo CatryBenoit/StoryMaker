@@ -3,6 +3,7 @@ import { join, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Calendar } from '@shared/calendar'
 import type { AssetKind, EntityPatch, Knowledge, Secret, StoryKind, StoryPatch, Thread, ThreadBeat, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag, Track } from '@shared/types'
+import type { Question } from '@shared/questionnaires'
 import { ARCHIVE_EXTENSION, ProjectManager } from './projects'
 import { IMAGE_EXTENSIONS } from './store'
 
@@ -148,6 +149,11 @@ function registerIpc(): void {
     saveKnowledge: (k: Knowledge) => story().saveKnowledge(k),
     removeKnowledge: (id: string) => story().removeKnowledge(id),
     issues: () => projects.store.issues().filter((i) => i.storyIds?.length)
+  })
+
+  expose('tools', {
+    questions: () => store().customQuestions(),
+    saveQuestions: (typeId: string, list: Question[] | null) => store().saveQuestions(typeId, list)
   })
 
   expose('tags', {

@@ -21,7 +21,7 @@ function setup() {
 
 test('types fournis présents et fiche libre convertible', () => {
   const { s } = setup()
-  assert.equal(s.listTypes().filter((t) => t.builtin).length, 8)
+  assert.equal(s.listTypes().filter((t) => t.builtin).length, 9)
   const intel = s.createEntity(null, 'Intel')
   assert.equal(intel.typeId, null)
   const converted = s.updateEntity(intel.id, { typeId: 'faction' })

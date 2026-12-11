@@ -1,6 +1,7 @@
 // Types partagés entre le processus principal (Node) et l'interface (React).
 
 import type { Calendar, WorldDate } from './calendar'
+import type { Question } from './questionnaires'
 
 /** Document TipTap / ProseMirror sérialisé en JSON. */
 export interface RichNode {
@@ -412,6 +413,12 @@ export interface StoryApi {
     saveKnowledge(k: Knowledge): Promise<Knowledge>
     removeKnowledge(id: string): Promise<void>
     issues(): Promise<Issue[]>
+  }
+  tools: {
+    /** Listes de questions personnalisées, par type de fiche. */
+    questions(): Promise<Record<string, Question[]>>
+    /** Enregistre la liste d'un type ; null = revenir à la liste fournie. */
+    saveQuestions(typeId: string, list: Question[] | null): Promise<Record<string, Question[]>>
   }
   tags: {
     list(): Promise<Tag[]>

@@ -30,6 +30,7 @@ import { FREE_TYPE } from '@shared/types'
 import type { Calendar, WorldDate } from '@shared/calendar'
 import { allValues, asWorldDate, formatDate, isWithin, normalizeCalendar, toDay, valueAt } from '@shared/calendar'
 import { migrate } from './schema'
+import type { Question } from '@shared/questionnaires'
 import { extractMentions, toPlainText } from './richtext'
 import { StoryStore } from './story'
 
@@ -362,6 +363,11 @@ export class ProjectStore {
         for (const st of v as Step[]) fieldText.push([st.title, st.when, st.note].filter(Boolean).join(' '))
       }
     }
+    // Réponses aux questionnaires et lexique d'une langue construite.
+    const answers = fields._answers
+    if (answers && typeof answers === 'object') for (const v of Object.values(answers)) if (typeof v === 'string') fieldText.push(v)
+    const lang = fields._language as { lexicon?: { word?: unknown; meaning?: unknown }[] } | undefined
+    if (lang && Array.isArray(lang.lexicon)) for (const w of lang.lexicon) fieldText.push(`${String(w.word ?? '')} ${String(w.meaning ?? '')}`)
     const body = [toPlainText(content, this.resolveName), ...fieldText].join('\n')
     const aliases = parseJson<string[]>(r.aliases, []).join(' ')
     this.db.prepare('INSERT INTO entities_fts (entity_id, name, aliases, body) VALUES (?, ?, ?, ?)').run(id, r.name, aliases, body)
@@ -428,6 +434,21 @@ export class ProjectStore {
       .all() as { id: string; birth: unknown; death: unknown }[]
     const parse = (v: unknown) => asWorldDate(typeof v === 'string' ? parseJson<unknown>(v, null) : v)
     return rows.map((r) => ({ id: r.id, birth: parse(r.birth), death: parse(r.death) })).filter((l) => l.birth || l.death)
+  }
+
+  // ───────────── Questionnaires ─────────────
+
+  customQuestions(): Record<string, Question[]> {
+    return parseJson<Record<string, Question[]>>(this.getMeta('questionnaires'), {})
+  }
+
+  saveQuestions(typeId: string, list: Question[] | null): Record<string, Question[]> {
+    const all = this.customQuestions()
+    if (list) all[typeId] = list.map((q) => ({ id: q.id || randomUUID(), text: q.text.trim() })).filter((q) => q.text)
+    else delete all[typeId]
+    this.setMeta('questionnaires', JSON.stringify(all))
+    this.touch()
+    return all
   }
 
   // ───────────── Calendrier ─────────────
