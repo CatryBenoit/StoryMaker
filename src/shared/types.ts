@@ -420,6 +420,8 @@ export interface StoryApi {
     configure(patch: AiSettingsPatch): Promise<AiStatus>
     /** Petit appel pour vérifier la clé et le modèle. */
     test(): Promise<AiResult<string>>
+    /** Modèles proposés par le fournisseur choisi. */
+    models(): Promise<AiResult<string[]>>
     /** Question sur le lore ; le texte arrive aussi morceau par morceau (onAiDelta). */
     ask(question: string, history: AiChatTurn[], requestId?: string): Promise<AiResult<AiAnswer>>
     cancel(requestId: string): Promise<void>

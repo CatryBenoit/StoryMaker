@@ -25,7 +25,8 @@ npm run typecheck
 | `src/main/` | Processus principal (Node) : base SQLite, projets, export/import `.storymaker` |
 | `src/main/store.ts` | Fiches, types, mentions, rétroliens, tags, recherche, images d'un projet |
 | `src/main/story.ts` | Manuscrit : arborescence, branches, fils narratifs, secrets et alertes |
-| `src/main/ai.ts` | Assistant IA : réglages et clé chiffrée, appels à l'API Claude (questions, cohérence, idées, extraction) |
+| `src/main/ai.ts` | Assistant IA : réglages et clés chiffrées, questions, cohérence, idées, extraction |
+| `src/main/aiBackends.ts` | Connecteurs : Claude (SDK Anthropic) et API compatible OpenAI (Gemini, GPT, modèle local, autres) |
 | `src/main/aiContext.ts` | Choix et mise en texte du lore envoyé à l'IA (fiches, relations, scènes, chronologie, savoirs) |
 | `src/main/projects.ts` | Liste des projets, duplication, corbeille, archive `.storymaker` |
 | `src/main/schema.ts` | Schéma de la base et migrations (`PRAGMA user_version`) |
@@ -47,8 +48,8 @@ Chaque projet est un dossier `projects/<id>/` dans le dossier de données de l'a
 La variable `STORYMAKER_DATA_DIR` permet d'utiliser un autre dossier.
 
 Les réglages de l'assistant IA (`ai-settings.json`) sont à côté des projets, jamais dedans : la clé
-n'est donc pas incluse dans les exports. Sans clé enregistrée, la variable `ANTHROPIC_API_KEY` (ou un
-profil `ant auth login`) est utilisée. `STORYMAKER_AI_BASE_URL` permet de viser un faux serveur (tests).
+n'est donc pas incluse dans les exports. Sans clé enregistrée, les variables `ANTHROPIC_API_KEY` (ou un
+profil `ant auth login`), `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY` sont utilisées. `STORYMAKER_AI_BASE_URL` permet de viser un faux serveur (tests).
 
 Une mention `@` enregistre l'**identifiant** de la fiche, jamais son nom : renommer une fiche
 met donc à jour tous les textes qui la citent.

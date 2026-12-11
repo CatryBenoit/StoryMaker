@@ -172,6 +172,7 @@ function registerIpc(): void {
     status: () => ai.status(),
     configure: (patch: AiSettingsPatch) => ai.configure(patch),
     test: () => ai.test(),
+    models: () => ai.models(),
     ask: (question: string, history: AiChatTurn[], requestId?: string) => ai.ask(store(), question, history, requestId),
     cancel: (requestId: string) => ai.cancel(requestId),
     check: (target: AiTarget) => ai.check(store(), target),

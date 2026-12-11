@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   AI_MODELS,
+  AI_PROVIDERS,
+  LOCAL_PRESETS,
+  providerInfo,
   AI_SUGGEST_LABEL,
   type AiChatTurn,
   type AiCheckReport,
@@ -77,7 +80,9 @@ const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCas
  * Découpe un texte en morceaux et citations. « Aldric [[id]] » devient une seule
  * citation : le nom écrit avant l'identifiant est absorbé par la pastille.
  */
-export function splitCitations(text: string, byId: Map<string, EntitySummary>): Segment[] {
+export function splitCitations(raw: string, byId: Map<string, EntitySummary>): Segment[] {
+  // Les petits modèles écrivent parfois « [Aldric [[id]]] » : on retire les crochets en trop.
+  const text = raw.replace(/\[([^[\]\n]{0,80}?\s?\[\[[^\]\s]+\]\])\]/g, '$1')
   const out: Segment[] = []
   const re = /\s?\[\[([^\]\s]+)\]\]/g
   let last = 0
@@ -229,7 +234,7 @@ export function AiView({ tab: wanted, target, suggest, run }: { tab?: AiTab; tar
         <div className="empty-state">
           <div className="big-icon">✨</div>
           <h2>L’assistant IA est désactivé</h2>
-          <p className="muted">Il est facultatif. Une fois activé avec votre clé, il n’envoie vos données qu’au moment où vous lui demandez quelque chose.</p>
+          <p className="muted">Il est facultatif : Claude, Gemini, GPT, un modèle local ou un autre service, au choix. Une fois activé, il n’envoie vos données qu’au moment où vous lui demandez quelque chose.</p>
           <button className="btn primary" onClick={() => setTab('settings')}>
             Ouvrir les réglages
           </button>
@@ -253,17 +258,42 @@ function Privacy({ children }: { children: ReactNode }) {
 // ───────────── Réglages ─────────────
 
 function AiSettings({ st }: { st: AiStatus }) {
+  const info = providerInfo(st.provider)
   const [key, setKey] = useState('')
+  const [url, setUrl] = useState(st.baseURL)
+  const [model, setModel] = useState(st.model)
+  const [models, setModels] = useState<string[]>([])
+  const [loadingModels, setLoadingModels] = useState(false)
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+
+  // Les champs suivent le fournisseur choisi.
+  useEffect(() => {
+    setUrl(st.baseURL)
+    setModel(st.model)
+    setModels([])
+    setResult(null)
+    setKey('')
+  }, [st.provider]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (patch: Parameters<typeof api.ai.configure>[0]) => {
     try {
       await api.ai.configure(patch)
-      await refreshAiStatus()
+      return await refreshAiStatus()
     } catch (err) {
       ui.toast(errorMessage(err), 'error')
+      return null
     }
+  }
+  const loadModels = async () => {
+    setLoadingModels(true)
+    const r = await api.ai.models()
+    setLoadingModels(false)
+    if (r.ok) {
+      setModels(r.value)
+      if (!r.value.length) ui.toast('Aucun modèle trouvé')
+      else ui.toast(`${r.value.length} modèle${r.value.length > 1 ? 's' : ''} trouvé${r.value.length > 1 ? 's' : ''}`)
+    } else ui.toast(r.error, 'error')
   }
   const test = async () => {
     setTesting(true)
@@ -280,15 +310,67 @@ function AiSettings({ st }: { st: AiStatus }) {
         <div>
           <b>Activer l’assistant IA</b>
           <div className="muted small">
-            Facultatif. Les fonctions d’IA utilisent l’API Claude d’Anthropic avec votre propre clé. Rien n’est envoyé tant que vous ne cliquez pas sur
-            une action (poser une question, vérifier, demander des idées, analyser un texte) ; seuls la demande et les extraits utiles du projet
-            partent alors.
+            Facultatif. Rien n’est envoyé tant que vous ne cliquez pas sur une action (poser une question, vérifier, demander des idées, analyser un
+            texte) ; seuls la demande et les extraits utiles du projet partent alors, vers le fournisseur choisi ci-dessous.
           </div>
         </div>
       </label>
 
       <section className="ai-card">
-        <h3>Clé API</h3>
+        <h3>Fournisseur</h3>
+        <div className="ai-providers">
+          {AI_PROVIDERS.map((p) => (
+            <button key={p.id} className={`ai-provider ${st.provider === p.id ? 'active' : ''}`} onClick={() => save({ provider: p.id })}>
+              <span className="ai-provider-icon">{p.icon}</span>
+              <b>{p.label}</b>
+              <span className="muted small">{p.note}</span>
+              {st.providers[p.id].hasSavedKey && <span className="ai-provider-key">🔑 {st.providers[p.id].keyHint}</span>}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">
+          {info.remote
+            ? `Les demandes partent chez ${info.label.replace(/ \(.*\)$/, '')}, qui les facture sur votre compte selon le modèle et la quantité de texte.`
+            : 'Le modèle tourne sur votre ordinateur : rien ne quitte la machine. Le lore envoyé est réduit, car ces modèles retiennent moins de texte.'}
+        </p>
+      </section>
+
+      {info.editableURL && (
+        <section className="ai-card">
+          <h3>Adresse de l’API</h3>
+          <div className="row gap">
+            <input
+              className="input"
+              value={url}
+              placeholder={st.provider === 'custom' ? 'https://api.mistral.ai/v1, https://openrouter.ai/api/v1…' : 'http://localhost:11434/v1'}
+              onChange={(e) => setUrl(e.target.value)}
+              onBlur={() => url !== st.baseURL && save({ baseURL: url })}
+            />
+          </div>
+          {st.provider === 'local' ? (
+            <div className="row gap wrap">
+              {LOCAL_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  className={`btn small ${st.baseURL === p.url ? 'primary' : 'ghost'}`}
+                  onClick={() => {
+                    setUrl(p.url)
+                    save({ baseURL: p.url })
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <span className="muted small">Le serveur doit être lancé, avec au moins un modèle installé (ex. « ollama pull qwen3 »).</span>
+            </div>
+          ) : (
+            <p className="muted small">Tout service qui propose une API compatible OpenAI (adresse se terminant en général par /v1).</p>
+          )}
+        </section>
+      )}
+
+      <section className="ai-card">
+        <h3>Clé API{info.needsKey ? '' : ' (facultative)'}</h3>
         {st.hasSavedKey ? (
           <div className="row gap">
             <span>
@@ -299,21 +381,31 @@ function AiSettings({ st }: { st: AiStatus }) {
             </button>
           </div>
         ) : st.envKey ? (
-          <p className="small">Aucune clé enregistrée : la clé de la variable d’environnement ANTHROPIC_API_KEY sera utilisée.</p>
-        ) : (
+          <p className="small">Aucune clé enregistrée : la clé trouvée dans les variables d’environnement sera utilisée.</p>
+        ) : info.needsKey ? (
           <p className="small">
-            Aucune clé enregistrée. Créez-en une sur la console Claude (
-            <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">
-              platform.claude.com
-            </a>
-            ), ou connectez-vous avec <code>ant auth login</code> dans un terminal.
+            Aucune clé enregistrée.{' '}
+            {info.keyHelp && (
+              <>
+                Créez-en une sur{' '}
+                <a href={info.keyHelp} target="_blank" rel="noreferrer">
+                  {new URL(info.keyHelp).host}
+                </a>
+                {st.provider === 'anthropic' && (
+                  <>
+                    , ou connectez-vous avec <code>ant auth login</code> dans un terminal
+                  </>
+                )}
+                .
+              </>
+            )}
           </p>
-        )}
+        ) : null}
         <div className="row gap">
           <input
             className="input"
             type="password"
-            placeholder={st.hasSavedKey ? 'Remplacer par une nouvelle clé…' : 'sk-ant-…'}
+            placeholder={st.hasSavedKey ? 'Remplacer par une nouvelle clé…' : info.keyPlaceholder}
             value={key}
             onChange={(e) => setKey(e.target.value)}
             autoComplete="off"
@@ -332,23 +424,65 @@ function AiSettings({ st }: { st: AiStatus }) {
         </div>
         <p className="muted small">
           {st.secureStorage
-            ? 'La clé est chiffrée par le trousseau du système et reste sur cet ordinateur. Elle n’est jamais incluse dans les exports de projet.'
-            : 'Le trousseau du système n’est pas disponible : la clé est seulement brouillée dans le fichier de réglages de l’application (pas dans les projets ni leurs exports).'}
+            ? 'Les clés sont chiffrées par le trousseau du système et restent sur cet ordinateur. Elles ne sont jamais incluses dans les exports de projet.'
+            : 'Le trousseau du système n’est pas disponible : les clés sont seulement brouillées dans le fichier de réglages de l’application (pas dans les projets ni leurs exports).'}
         </p>
       </section>
 
       <section className="ai-card">
         <h3>Modèle</h3>
-        <div className="ai-models">
-          {AI_MODELS.map((m) => (
-            <label key={m.id} className={`ai-model ${st.model === m.id ? 'active' : ''}`}>
-              <input type="radio" name="ai-model" checked={st.model === m.id} onChange={() => save({ model: m.id })} />
-              <b>{m.label}</b>
-              <span className="muted small">{m.note}</span>
-            </label>
-          ))}
-        </div>
-        <p className="muted small">Chaque demande est facturée par Anthropic sur votre compte, selon le modèle et la quantité de texte envoyée.</p>
+        {st.provider === 'anthropic' ? (
+          <div className="ai-models">
+            {AI_MODELS.map((m) => (
+              <label key={m.id} className={`ai-model ${(st.model || AI_MODELS[0].id) === m.id ? 'active' : ''}`}>
+                <input type="radio" name="ai-model" checked={(st.model || AI_MODELS[0].id) === m.id} onChange={() => save({ model: m.id })} />
+                <b>{m.label}</b>
+                <span className="muted small">{m.note}</span>
+              </label>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="row gap">
+              <input
+                className="input"
+                list="ai-model-list"
+                value={model}
+                placeholder={info.modelPlaceholder}
+                onChange={(e) => setModel(e.target.value)}
+                onBlur={() => model !== st.model && save({ model })}
+              />
+              <datalist id="ai-model-list">
+                {models.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+              <button className="btn" disabled={loadingModels} onClick={loadModels}>
+                {loadingModels ? 'Recherche…' : 'Lister les modèles'}
+              </button>
+            </div>
+            {models.length > 0 && (
+              <div className="ai-model-chips">
+                {models.slice(0, 40).map((m) => (
+                  <button
+                    key={m}
+                    className={`chip ${st.model === m ? 'on' : ''}`}
+                    onClick={() => {
+                      setModel(m)
+                      save({ model: m })
+                    }}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="muted small">
+              Choisissez un modèle récent et capable : la vérification de cohérence et l’extraction demandent des réponses structurées que les petits modèles
+              réussissent moins bien.
+            </p>
+          </>
+        )}
       </section>
 
       <div className="row gap">
@@ -356,6 +490,7 @@ function AiSettings({ st }: { st: AiStatus }) {
           {testing ? 'Test en cours…' : 'Tester la connexion'}
         </button>
         {result && <span className={result.ok ? 'ai-ok' : 'ai-error'}>{result.text}</span>}
+        {!st.enabled && <span className="muted small">Activez l’assistant pour tester.</span>}
       </div>
     </div>
   )

@@ -137,6 +137,7 @@ Logiciel de bureau pour créer des histoires et leur univers (lore) : fiches, pe
 ## 7. IA (optionnelle)
 
 - **Optionnelle et désactivable**. Elle utilise une clé d'API fournie par l'utilisateur et n'envoie des données que lorsqu'il le demande.
+- **Fournisseur au choix** : Claude (Anthropic), Gemini (Google), GPT (OpenAI), un modèle local (Ollama, LM Studio…) ou un autre service compatible OpenAI (Mistral, OpenRouter, DeepSeek…).
 - **Assistant qui connaît le lore** : il recherche d'abord les fiches pertinentes (recherche plein texte, puis recherche sémantique), puis répond en citant ses sources, c'est-à-dire des liens vers les fiches.
 - **Vérificateur de cohérence** : il compare un chapitre aux fiches et à la chronologie, puis liste les contradictions.
 - **Suggestions** : rebondissements, motivations, descriptions de lieux.
@@ -157,7 +158,7 @@ Logiciel de bureau pour créer des histoires et leur univers (lore) : fiches, pe
 | Frise chronologique | Composant maison (canvas/SVG) | Nécessaire pour gérer les calendriers personnalisés. |
 | Kanban et glisser-déposer | **dnd-kit** | |
 | Export / import | **zip** (`yazl` / `yauzl`) | Pour produire le fichier `.storymaker`. |
-| IA | API Claude, appelée depuis le processus principal | La clé n'est jamais exposée à l'interface. |
+| IA | API Claude (SDK Anthropic) ou API compatible OpenAI (Gemini, GPT, local, autres), appelées depuis le processus principal | La clé n'est jamais exposée à l'interface. |
 
 ### Modèle de données (première version)
 
@@ -198,4 +199,4 @@ saved_searches   (id, name, query JSON)
 | **3. Chronologie** ✅ | Calendriers, ères, lunes, frise sur plusieurs pistes, champs temporels, filtre « à la date X », incohérences | Dates au jour, au mois ou à l'année ; frise du millénaire au jour avec ères repliables, piste par personnage ; état d'une fiche (âge, statut, faction) à la date choisie. |
 | **4. Écriture** ✅ | Arborescence et embranchements, kanban, modèles, éditeur avec panneau latéral, fils narratifs, savoir par point de vue | Manuscrit avec glisser-déposer, branches et graphe, comparaison et copie de scènes entre branches ; scènes datées sur la frise et vérifiées (personnage mort, indice non résolu, secret utilisé trop tôt). |
 | **5. Outils de création** ✅ | Générateurs, constructeur de langue, systèmes du monde, questionnaires | Générateurs de noms, villes, PNJ, rumeurs (qui citent tes fiches) et objets ; langues construites qui alimentent le générateur de noms ; type « Système du monde » avec modèles ; questionnaires modifiables par type. |
-| **6. IA** ✅ | Assistant, vérificateur de cohérence, suggestions, extraction automatique | API Claude (Opus 5.5 par défaut) avec la clé de l'utilisateur, chiffrée par le trousseau du système ; désactivée par défaut, rien n'est envoyé sans clic. Les sources sont choisies par les noms cités, les relations et la recherche plein texte (pas de recherche sémantique : elle demanderait un service d'embeddings en plus). Réponses citant les fiches en pastilles cliquables ; cohérence d'une scène, d'un chapitre ou d'une fiche (âges et morts à la date, chronologie, qui sait quoi) ; idées ajoutables au texte ; extraction avec choix fiche par fiche et repérage des doublons. |
+| **6. IA** ✅ | Assistant, vérificateur de cohérence, suggestions, extraction automatique | Fournisseur au choix : Claude (Opus 5.5 par défaut), Gemini, GPT, modèle local (Ollama, LM Studio, llama.cpp : rien ne quitte l'ordinateur) ou tout autre service compatible OpenAI avec sa clé ; une clé par fournisseur, chiffrée par le trousseau du système ; désactivée par défaut, rien n'est envoyé sans clic. Les sources sont choisies par les noms cités, les relations et la recherche plein texte (pas de recherche sémantique : elle demanderait un service d'embeddings en plus). Réponses citant les fiches en pastilles cliquables ; cohérence d'une scène, d'un chapitre ou d'une fiche (âges et morts à la date, chronologie, qui sait quoi) ; idées ajoutables au texte ; extraction avec choix fiche par fiche et repérage des doublons. |

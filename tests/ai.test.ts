@@ -219,3 +219,126 @@ test('recherche du contexte : mots-clés et noms sans accents', () => {
   assert.deepEqual(ctx.namedIn('Et la Veuve ?'), [e.id])
   assert.deepEqual(ctx.namedIn('Élisabeth'), [])
 })
+
+// ───────────── Fournisseurs compatibles OpenAI (GPT, Gemini, local, autres) ─────────────
+
+type CompatReply = { text: string; finish?: string } | { status: number; error: string }
+
+async function mockCompat(reply: (body: Record<string, unknown>, n: number) => CompatReply) {
+  const calls: Captured[] = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c))
+    req.on('end', () => {
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        calls.push({ body: {}, headers: req.headers })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'qwen3:8b' }, { id: 'models/gemini-x' }, { id: 'llama3.1' }] }))
+        return
+      }
+      const body = JSON.parse(raw) as Record<string, unknown>
+      calls.push({ body, headers: req.headers })
+      const r = reply(body, calls.length)
+      if ('status' in r) {
+        res.writeHead(r.status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: r.error } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      // Morceaux de 7 caractères : les balises <think> sont coupées en plein milieu.
+      for (let i = 0; i < r.text.length; i += 7) {
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: r.text.slice(i, i + 7) }, finish_reason: null }] })}\n\n`)
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: r.finish ?? 'stop' }] })}\n\n`)
+      res.end('data: [DONE]\n\n')
+    })
+  })
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  return { url, calls, close: () => new Promise<void>((ok) => server.close(() => ok())) }
+}
+
+test('modèle local : flux, réflexions masquées, liste des modèles, contexte réduit', async () => {
+  const { store, settings } = setup()
+  const aldric = store.createEntity('character', 'Aldric')
+  const api = await mockCompat(() => ({ text: `<think>Voyons le lore…</think>Aldric [[${aldric.id}]] est roi.` }))
+  const deltas: string[] = []
+  const ai = new AiService(settings, vault, { onDelta: (_id, t) => deltas.push(t) })
+  ai.configure({ enabled: true, provider: 'local', baseURL: api.url })
+  const missing = await ai.ask(store, 'Qui est Aldric ?', [])
+  assert.match(!missing.ok ? missing.error : '', /Choisissez un modèle/)
+
+  const models = await ai.models()
+  assert.deepEqual(models.ok && models.value, ['gemini-x', 'llama3.1', 'qwen3:8b'])
+  ai.configure({ model: 'qwen3:8b' })
+  const res = await ai.ask(store, 'Qui est Aldric ?', [], 'r')
+  await api.close()
+  assert.ok(res.ok, !res.ok ? res.error : '')
+  assert.equal(res.value.text, `Aldric [[${aldric.id}]] est roi.`)
+  assert.equal(deltas.join(''), res.value.text)
+  const { body, headers } = api.calls.at(-1)!
+  assert.equal(body.model, 'qwen3:8b')
+  assert.equal(body.stream, true)
+  assert.equal(headers.authorization, undefined)
+  const msgs = body.messages as { role: string; content: string }[]
+  assert.equal(msgs[0].role, 'system')
+  assert.ok(msgs[0].content.includes('assistant d\'écriture'))
+  assert.equal(ai.status().provider, 'local')
+})
+
+test('GPT / Gemini / autre : clé, JSON entouré de texte, repli sans response_format', async () => {
+  const { store, settings } = setup()
+  const scene = store.story.create(null, 'scene', 'Scène')
+  const issues = { issues: [{ severity: 'warning', quote: '', problem: 'Bizarre.', entityIds: [], suggestion: '' }] }
+  // Le serveur refuse response_format la première fois, puis répond avec du JSON dans un bloc ```json.
+  const api = await mockCompat((body) =>
+    body.response_format ? { status: 400, error: 'response_format non pris en charge' } : { text: `Voici :\n\`\`\`json\n${JSON.stringify(issues)}\n\`\`\`` }
+  )
+  const ai = new AiService(settings, vault)
+  ai.configure({ enabled: true, provider: 'custom', baseURL: api.url, model: 'mistral-large', apiKey: 'cle-perso-9876' })
+  const res = await ai.check(store, { kind: 'story', id: scene.id })
+  assert.ok(res.ok, !res.ok ? res.error : '')
+  assert.equal(res.value.issues[0].problem, 'Bizarre.')
+  assert.equal(api.calls.length, 2)
+  assert.equal(api.calls[0].headers.authorization, 'Bearer cle-perso-9876')
+  const sys = (api.calls[1].body.messages as { content: string }[])[0].content
+  assert.ok(sys.includes('Réponds uniquement par un objet JSON'))
+
+  // Chaque fournisseur garde sa clé ; GPT sans clé : message clair, rien n'est envoyé.
+  const before = api.calls.length
+  const st = ai.configure({ provider: 'openai', model: 'gpt-test' })
+  assert.equal(st.hasSavedKey, false)
+  assert.equal(st.providers.custom.keyHint, '…9876')
+  const prev = process.env.OPENAI_API_KEY
+  delete process.env.OPENAI_API_KEY
+  const nokey = await ai.suggest(store, 'free', null, 'idées')
+  if (prev) process.env.OPENAI_API_KEY = prev
+  assert.match(!nokey.ok ? nokey.error : '', /Ajoutez votre clé GPT/)
+  assert.equal(api.calls.length, before)
+  // L'adresse d'OpenAI ou de Gemini n'est pas modifiable.
+  assert.equal(ai.configure({ baseURL: 'http://ailleurs' }).baseURL, 'https://api.openai.com/v1')
+
+  // Erreur de clé
+  const bad = await mockCompat(() => ({ status: 401, error: 'Incorrect API key' }))
+  ai.configure({ provider: 'custom', baseURL: bad.url })
+  const denied = await ai.suggest(store, 'free', null, 'idées')
+  await bad.close()
+  await api.close()
+  assert.match(!denied.ok ? denied.error : '', /Clé API refusée \(Incorrect API key\)/)
+})
+
+test('serveur local éteint et anciens réglages', async () => {
+  const { store, settings } = setup()
+  const ai = new AiService(settings, vault)
+  ai.configure({ enabled: true, provider: 'local', baseURL: 'http://127.0.0.1:9/v1', model: 'llama3.1' })
+  const res = await ai.ask(store, 'Bonjour', [])
+  assert.match(!res.ok ? res.error : '', /serveur local .*Ollama ou LM Studio/)
+
+  // Réglages enregistrés par la première version (Claude seulement).
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(settings, JSON.stringify({ enabled: true, model: 'claude-sonnet-5-5', key: vault.encrypt('sk-ant-vieux-0001') }))
+  const old = new AiService(settings, vault).status()
+  assert.equal(old.provider, 'anthropic')
+  assert.equal(old.model, 'claude-sonnet-5-5')
+  assert.equal(old.keyHint, '…0001')
+})

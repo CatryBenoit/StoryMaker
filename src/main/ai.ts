@@ -1,17 +1,18 @@
-import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk'
-import type { BetaMessageParam } from '@anthropic-ai/sdk/resources/beta/messages'
-import type { BetaMessageStream } from '@anthropic-ai/sdk/lib/BetaMessageStream'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import {
   AI_MODELS,
+  AI_PROVIDERS,
   DEFAULT_AI_MODEL,
+  providerInfo,
   type AiAnswer,
   type AiChatTurn,
   type AiCheckIssue,
   type AiCheckReport,
   type AiExtracted,
   type AiIdea,
+  type AiProvider,
+  type AiProviderStatus,
   type AiResult,
   type AiSettingsPatch,
   type AiStatus,
@@ -20,11 +21,13 @@ import {
 } from '@shared/ai'
 import { FREE_TYPE } from '@shared/types'
 import type { ProjectStore } from './store'
-import { LoreContext } from './aiContext'
+import { LoreContext, RETRIEVAL_BUDGET } from './aiContext'
+import { AiError, AnthropicBackend, CompatBackend, parseJsonLoose, type Backend } from './aiBackends'
 
-// Assistant IA : appels à l'API Claude depuis le processus principal.
-// La clé ne quitte jamais ce processus, et rien n'est envoyé sans une action
-// explicite de l'utilisateur (chaque méthode correspond à un bouton).
+// Assistant IA : appels au fournisseur choisi (Claude, Gemini, GPT, modèle local
+// ou autre service compatible) depuis le processus principal. La clé ne quitte
+// jamais ce processus, et rien n'est envoyé sans une action explicite de
+// l'utilisateur (chaque méthode correspond à un bouton).
 
 /** Chiffrement de la clé (le trousseau du système dans l'application, rien dans les tests). */
 export interface KeyVault {
@@ -33,20 +36,38 @@ export interface KeyVault {
   decrypt(stored: string): string
 }
 
-interface Settings {
-  enabled: boolean
+interface ProviderSettings {
   model: string
+  baseURL: string
   key: string | null
 }
 
-/** Modèles qui acceptent un modèle de secours quand ils refusent une demande. */
-const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5'])
+interface Settings {
+  enabled: boolean
+  provider: AiProvider
+  providers: Record<AiProvider, ProviderSettings>
+}
+
+/** Variables d'environnement lues quand aucune clé n'est enregistrée. */
+const ENV_KEYS: Record<AiProvider, string[]> = {
+  anthropic: ['ANTHROPIC_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  local: [],
+  custom: []
+}
+const envKey = (p: AiProvider): string | null => ENV_KEYS[p].map((k) => process.env[k]).find((v) => !!v) ?? null
+
+const defaults = (): Record<AiProvider, ProviderSettings> =>
+  Object.fromEntries(
+    AI_PROVIDERS.map((p) => [p.id, { model: p.id === 'anthropic' ? DEFAULT_AI_MODEL : '', baseURL: p.baseURL, key: null }])
+  ) as Record<AiProvider, ProviderSettings>
 
 type Effort = 'low' | 'medium' | 'high'
 
 interface CallOptions {
   task: string
-  messages: BetaMessageParam[]
+  messages: { role: 'user' | 'assistant'; content: string }[]
   effort: Effort
   maxTokens: number
   /** Schéma JSON de la réponse (sorties structurées). */
@@ -162,31 +183,15 @@ function extractSchema(typeIds: string[]): Record<string, unknown> {
   }
 }
 
-/** Message d'erreur compréhensible pour l'auteur. */
-export function explainError(err: unknown): string {
-  if (err instanceof Anthropic.AuthenticationError) return 'Clé API refusée : vérifiez-la dans les réglages de l’assistant.'
-  if (err instanceof Anthropic.PermissionDeniedError) return 'Cette clé API n’a pas accès à ce modèle.'
-  if (err instanceof Anthropic.NotFoundError) return 'Modèle introuvable : choisissez-en un autre dans les réglages.'
-  if (err instanceof Anthropic.RateLimitError) return 'Trop de demandes pour le moment : réessayez dans un instant.'
-  if (err instanceof Anthropic.BadRequestError) return `Demande refusée par l’API : ${err.message}`
-  if (err instanceof Anthropic.InternalServerError) return 'Le service est surchargé ou indisponible : réessayez plus tard.'
-  if (err instanceof Anthropic.APIUserAbortError) return 'Demande annulée.'
-  if (err instanceof Anthropic.APIConnectionError) return 'Impossible de joindre l’API : vérifiez la connexion Internet.'
-  if (err instanceof Anthropic.APIError) return `Erreur de l’API (${err.status ?? '?'}) : ${err.message}`
-  const msg = err instanceof Error ? err.message : String(err)
-  if (/api.?key|credential|auth/i.test(msg)) return 'Aucune clé API : ajoutez-en une dans les réglages de l’assistant.'
-  return msg
-}
-
 export class AiService {
   private settings: Settings
-  private readonly running = new Map<string, BetaMessageStream>()
+  private readonly running = new Map<string, AbortController>()
 
   constructor(
     private readonly file: string,
     private readonly vault: KeyVault,
     private readonly opts: {
-      /** Adresse de l'API (serveur de test). */
+      /** Adresse de l'API Anthropic (serveur de test). */
       baseURL?: string
       /** Reçoit le texte au fur et à mesure qu'il s'écrit. */
       onDelta?: (requestId: string, text: string) => void
@@ -196,18 +201,35 @@ export class AiService {
   }
 
   private load(): Settings {
-    const fallback: Settings = { enabled: false, model: DEFAULT_AI_MODEL, key: null }
-    if (!existsSync(this.file)) return fallback
+    const settings: Settings = { enabled: false, provider: 'anthropic', providers: defaults() }
+    if (!existsSync(this.file)) return settings
     try {
-      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
-      return {
-        enabled: raw.enabled === true,
-        model: typeof raw.model === 'string' && raw.model ? raw.model : DEFAULT_AI_MODEL,
-        key: typeof raw.key === 'string' && raw.key ? raw.key : null
+      const raw = JSON.parse(readFileSync(this.file, 'utf8')) as {
+        enabled?: unknown
+        provider?: unknown
+        providers?: Partial<Record<AiProvider, Partial<ProviderSettings>>>
+        model?: unknown
+        key?: unknown
+      }
+      settings.enabled = raw.enabled === true
+      if (AI_PROVIDERS.some((p) => p.id === raw.provider)) settings.provider = raw.provider as AiProvider
+      for (const p of AI_PROVIDERS) {
+        const r = raw.providers?.[p.id]
+        if (!r) continue
+        const cur = settings.providers[p.id]
+        if (typeof r.model === 'string') cur.model = r.model
+        if (typeof r.baseURL === 'string') cur.baseURL = r.baseURL
+        if (typeof r.key === 'string' && r.key) cur.key = r.key
+      }
+      // Ancien format (une seule configuration, pour Claude).
+      if (!raw.providers) {
+        if (typeof raw.model === 'string' && raw.model) settings.providers.anthropic.model = raw.model
+        if (typeof raw.key === 'string' && raw.key) settings.providers.anthropic.key = raw.key
       }
     } catch {
-      return fallback
+      /* réglages illisibles : valeurs par défaut */
     }
+    return settings
   }
 
   private save(): void {
@@ -215,32 +237,41 @@ export class AiService {
     writeFileSync(this.file, JSON.stringify(this.settings, null, 2), { mode: 0o600 })
   }
 
-  private savedKey(): string | null {
-    if (!this.settings.key) return null
+  private savedKey(p: AiProvider): string | null {
+    const stored = this.settings.providers[p].key
+    if (!stored) return null
     try {
-      return this.vault.decrypt(this.settings.key)
+      return this.vault.decrypt(stored)
     } catch {
       return null
     }
   }
 
+  private providerStatus(p: AiProvider): AiProviderStatus {
+    const key = this.savedKey(p)
+    const cfg = this.settings.providers[p]
+    return { model: cfg.model, baseURL: cfg.baseURL, hasSavedKey: !!key, keyHint: key ? `…${key.slice(-4)}` : null, envKey: !!envKey(p) }
+  }
+
   status(): AiStatus {
-    const key = this.savedKey()
+    const providers = Object.fromEntries(AI_PROVIDERS.map((p) => [p.id, this.providerStatus(p.id)])) as Record<AiProvider, AiProviderStatus>
     return {
       enabled: this.settings.enabled,
-      model: this.settings.model,
-      hasSavedKey: !!key,
-      keyHint: key ? `…${key.slice(-4)}` : null,
-      envKey: !!process.env.ANTHROPIC_API_KEY,
+      provider: this.settings.provider,
+      ...providers[this.settings.provider],
+      providers,
       secureStorage: this.vault.secure()
     }
   }
 
   configure(patch: AiSettingsPatch): AiStatus {
     if (typeof patch.enabled === 'boolean') this.settings.enabled = patch.enabled
-    if (typeof patch.model === 'string' && patch.model.trim()) this.settings.model = patch.model.trim()
-    if (patch.apiKey === null) this.settings.key = null
-    else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) this.settings.key = this.vault.encrypt(patch.apiKey.trim())
+    if (patch.provider && AI_PROVIDERS.some((p) => p.id === patch.provider)) this.settings.provider = patch.provider
+    const cfg = this.settings.providers[this.settings.provider]
+    if (typeof patch.model === 'string') cfg.model = patch.model.trim()
+    if (typeof patch.baseURL === 'string' && providerInfo(this.settings.provider).editableURL) cfg.baseURL = patch.baseURL.trim()
+    if (patch.apiKey === null) cfg.key = null
+    else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) cfg.key = this.vault.encrypt(patch.apiKey.trim())
     this.save()
     return this.status()
   }
@@ -249,44 +280,49 @@ export class AiService {
     this.running.get(requestId)?.abort()
   }
 
-  private client(): Anthropic {
-    const options: ClientOptions = { maxRetries: 2 }
-    const key = this.savedKey()
-    if (key) options.apiKey = key
-    if (this.opts.baseURL) options.baseURL = this.opts.baseURL
-    // Sans clé enregistrée, le client cherche ANTHROPIC_API_KEY ou un profil `ant auth login`.
-    return new Anthropic(options)
+  /** Les modèles locaux ont une petite mémoire de contexte : on envoie moins de lore. */
+  private get budget(): { chars: number; index: number } {
+    return this.settings.provider === 'local' ? { chars: 16_000, index: 150 } : { chars: RETRIEVAL_BUDGET, index: 600 }
+  }
+
+  /** Connecteur du fournisseur choisi, ou un message expliquant ce qui manque. */
+  private backend(): Backend | string {
+    const p = this.settings.provider
+    const info = providerInfo(p)
+    const cfg = this.settings.providers[p]
+    const key = this.savedKey(p) ?? envKey(p)
+    if (p === 'anthropic') return new AnthropicBackend({ model: cfg.model || DEFAULT_AI_MODEL, apiKey: this.savedKey(p), baseURL: this.opts.baseURL })
+    if (!cfg.baseURL) return `Indiquez l’adresse de l’API de ${info.label} dans les réglages de l’assistant.`
+    if (info.needsKey && !key) return `Ajoutez votre clé ${info.label} dans les réglages de l’assistant.`
+    return new CompatBackend({ baseURL: cfg.baseURL, apiKey: key, model: cfg.model, local: p === 'local' })
   }
 
   /** Un appel au modèle ; renvoie le texte de la réponse. */
-  private async call(o: CallOptions): Promise<AiResult<string>> {
+  private async call(o: CallOptions, needsModel = true): Promise<AiResult<string>> {
     if (!this.settings.enabled) return { ok: false, error: 'L’assistant IA est désactivé : activez-le dans ses réglages.' }
-    const model = this.settings.model
+    const backend = this.backend()
+    if (typeof backend === 'string') return { ok: false, error: backend }
+    if (needsModel && this.settings.provider !== 'anthropic' && !this.settings.providers[this.settings.provider].model) {
+      return { ok: false, error: 'Choisissez un modèle dans les réglages de l’assistant.' }
+    }
+    const controller = new AbortController()
+    if (o.requestId) this.running.set(o.requestId, controller)
+    const id = o.requestId
     try {
-      const stream = this.client().beta.messages.stream({
-        model,
-        max_tokens: o.maxTokens,
+      const text = await backend.complete({
         system: `${BASE_SYSTEM}\n\n${o.task}`,
         messages: o.messages,
-        thinking: { type: 'adaptive' },
-        output_config: { effort: o.effort, ...(o.schema ? { format: { type: 'json_schema', schema: o.schema } } : {}) },
-        // Si le modèle refuse la demande, l'API la confie à un autre modèle adapté.
-        ...(FALLBACK_MODELS.has(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {})
+        effort: o.effort,
+        maxTokens: o.maxTokens,
+        schema: o.schema,
+        signal: controller.signal,
+        onText: id && this.opts.onDelta ? (t) => this.opts.onDelta!(id, t) : undefined
       })
-      if (o.requestId) {
-        this.running.set(o.requestId, stream)
-        const id = o.requestId
-        if (this.opts.onDelta && !o.schema) stream.on('text', (t) => this.opts.onDelta!(id, t))
-      }
-      const msg = await stream.finalMessage()
-      if (msg.stop_reason === 'refusal') return { ok: false, error: 'Le modèle a refusé de traiter cette demande.' }
-      const text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
-      if (msg.stop_reason === 'max_tokens' && o.schema) return { ok: false, error: 'La réponse était trop longue et a été coupée : réduisez le texte envoyé.' }
       return { ok: true, value: text }
     } catch (err) {
-      return { ok: false, error: explainError(err) }
+      return { ok: false, error: err instanceof AiError ? err.message : err instanceof Error ? err.message : String(err) }
     } finally {
-      if (o.requestId) this.running.delete(o.requestId)
+      if (id) this.running.delete(id)
     }
   }
 
@@ -294,9 +330,20 @@ export class AiService {
     const res = await this.call(o)
     if (!res.ok) return res
     try {
-      return { ok: true, value: JSON.parse(res.value) as T }
+      return { ok: true, value: parseJsonLoose<T>(res.value) }
     } catch {
-      return { ok: false, error: 'Réponse illisible du modèle : réessayez.' }
+      return { ok: false, error: 'Réponse illisible du modèle : réessayez, ou choisissez un modèle plus capable.' }
+    }
+  }
+
+  /** Modèles proposés par le fournisseur choisi. */
+  async models(): Promise<AiResult<string[]>> {
+    const backend = this.backend()
+    if (typeof backend === 'string') return { ok: false, error: backend }
+    try {
+      return { ok: true, value: await backend.models() }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
 
@@ -309,7 +356,9 @@ export class AiService {
       maxTokens: 2000
     })
     if (!res.ok) return res
-    const name = AI_MODELS.find((m) => m.id === this.settings.model)?.label ?? this.settings.model
+    const p = this.settings.provider
+    const model = this.settings.providers[p].model
+    const name = p === 'anthropic' ? (AI_MODELS.find((m) => m.id === (model || DEFAULT_AI_MODEL))?.label ?? model) : `${providerInfo(p).label} · ${model}`
     return { ok: true, value: `${name} : ${res.value.trim()}` }
   }
 
@@ -320,17 +369,17 @@ export class AiService {
     // La recherche tient compte de la question précédente (« et son frère ? »).
     const lastUser = [...history].reverse().find((t) => t.role === 'user')?.text ?? ''
     const found = ctx.retrieve(`${question}\n${lastUser}`)
-    const entities = ctx.describeMany(found.entityIds)
+    const entities = ctx.describeMany(found.entityIds, this.budget.chars)
     const stories = found.storyIds.map((id) => store.story.get(id)).filter((n) => n != null)
     const lore = [
-      `Vue d'ensemble des fiches du projet :\n${ctx.index()}`,
+      `Vue d'ensemble des fiches du projet :\n${ctx.index(this.budget.index)}`,
       ctx.calendarNote(),
       `Fiches détaillées :\n${entities.text || '(aucune fiche ne correspond)'}`,
       stories.length ? `Extraits du manuscrit :\n${stories.map((n) => ctx.describeStory(n)).join('\n\n')}` : ''
     ]
       .filter(Boolean)
       .join('\n\n')
-    const messages: BetaMessageParam[] = history
+    const messages: CallOptions['messages'] = history
       .filter((t) => t.text.trim())
       .map((t) => ({ role: t.role, content: t.text }))
     while (messages.length && messages[0].role !== 'user') messages.shift()
@@ -356,7 +405,7 @@ export class AiService {
       const cited = ctx.citedBy(storyIds)
       entityIds = [...new Set([...cited, ...cited.flatMap((id) => ctx.relatedIds(id))])]
       const sceneDate = nodes.find((n) => n.storyDate)?.storyDate ?? null
-      const described = ctx.describeMany(entityIds, undefined, sceneDate)
+      const described = ctx.describeMany(entityIds, this.budget.chars, sceneDate)
       entityIds = described.ids
       const before = ctx.before(nodes[0].id)
       const scene = nodes.find((n) => n.kind === 'scene')
@@ -376,7 +425,7 @@ export class AiService {
       if (!e) return { ok: false, error: 'Fiche introuvable.' }
       subject = ctx.describeEntity(e)
       const related = ctx.relatedIds(e.id)
-      const described = ctx.describeMany(related)
+      const described = ctx.describeMany(related, this.budget.chars)
       entityIds = [e.id, ...described.ids]
       const events = ctx.eventsOf([e.id])
       const scenes = ctx.scenesCiting(e.id)
@@ -425,11 +474,11 @@ export class AiService {
       if (before) parts.push(`Scènes précédentes :\n${before}`)
     }
     const found = ctx.retrieve(`${about}\n${request}`, { must })
-    const described = ctx.describeMany(found.entityIds.filter((id) => !(target?.kind === 'entity' && id === target.id)))
+    const described = ctx.describeMany(found.entityIds.filter((id) => !(target?.kind === 'entity' && id === target.id)), this.budget.chars)
     const threads = store.story.threads()
     const secrets = store.story.secrets()
     const lore = [
-      `Vue d'ensemble des fiches :\n${ctx.index()}`,
+      `Vue d'ensemble des fiches :\n${ctx.index(this.budget.index)}`,
       `Fiches utiles :\n${described.text || '(aucune)'}`,
       threads.length ? `Fils narratifs :\n${threads.map((t) => `- ${t.name}${t.description ? ` : ${t.description}` : ''}`).join('\n')}` : '',
       secrets.length ? `Secrets de l'histoire :\n${secrets.map((s) => `- ${s.title} : ${s.description}`).join('\n')}` : '',
@@ -456,7 +505,7 @@ export class AiService {
     const ctx = new LoreContext(store)
     const types = store.listTypes()
     const typeIds = [...types.map((t) => t.id), FREE_TYPE]
-    const content = `Types de fiches disponibles (identifiant = nom ; champs remplissables) :\n${ctx.typeCatalog()}\n\nFiches existantes :\n${ctx.index()}\n\n<texte>\n${text}\n</texte>\n\nExtrais les éléments de lore du texte.`
+    const content = `Types de fiches disponibles (identifiant = nom ; champs remplissables) :\n${ctx.typeCatalog()}\n\nFiches existantes :\n${ctx.index(this.budget.index)}\n\n<texte>\n${text}\n</texte>\n\nExtrais les éléments de lore du texte.`
     const res = await this.callJson<{ entities: (Omit<AiExtracted, 'typeId' | 'existingId'> & { typeId: string; existingId: string })[] }>({
       task: EXTRACT_TASK,
       messages: [{ role: 'user', content }],
