@@ -4,6 +4,7 @@ import { api, errorMessage } from '../api'
 import { useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
 import { EntityChip } from './EntityPicker'
+import { StoryChip } from './StoryBoards'
 
 /** Liste des incohérences détectées (dates de vie, événements, relations, lieux). */
 export function IssuesView() {
@@ -15,7 +16,7 @@ export function IssuesView() {
       .issues()
       .then(setIssues)
       .catch((err) => ui.toast(errorMessage(err), 'error'))
-  }, [state.entities, state.relationsVersion, state.calendar])
+  }, [state.entities, state.relationsVersion, state.calendar, state.story])
 
   const errors = issues?.filter((i) => i.severity === 'error') ?? []
   const warnings = issues?.filter((i) => i.severity === 'warning') ?? []
@@ -30,7 +31,8 @@ export function IssuesView() {
       </div>
       <p className="muted small">
         Vérifications automatiques : mort avant la naissance, participant mort ou pas encore né, personnage à deux endroits en même temps, événement en
-        dehors de l'événement dont il fait partie, relation commencée avant la naissance ou après la mort, parent plus jeune que son enfant.
+        dehors de l'événement dont il fait partie, relation commencée avant la naissance ou après la mort, parent plus jeune que son enfant ; dans le
+        manuscrit : personnage présent dans une scène datée après sa mort, indice jamais résolu, secret utilisé avant d'être appris.
       </p>
       {issues && issues.length === 0 && (
         <div className="empty-state">
@@ -51,6 +53,9 @@ export function IssuesView() {
               <div key={i.id} className={`issue-card ${i.severity}`}>
                 <div>{i.message}</div>
                 <div className="chips">
+                  {i.storyIds?.map((id) => (
+                    <StoryChip key={id} id={id} />
+                  ))}
                   {i.entityIds.map((id) => (
                     <EntityChip key={id} id={id} />
                   ))}

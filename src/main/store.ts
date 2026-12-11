@@ -31,6 +31,7 @@ import type { Calendar, WorldDate } from '@shared/calendar'
 import { allValues, asWorldDate, formatDate, isWithin, normalizeCalendar, toDay, valueAt } from '@shared/calendar'
 import { migrate } from './schema'
 import { extractMentions, toPlainText } from './richtext'
+import { StoryStore } from './story'
 
 export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif']
 
@@ -76,6 +77,7 @@ function toAsset(r: AssetRow): Asset {
  */
 export class ProjectStore {
   readonly db: Database.Database
+  readonly story: StoryStore
 
   constructor(
     readonly dir: string,
@@ -88,6 +90,7 @@ export class ProjectStore {
       migrate(this.db)
       mkdirSync(this.assetsDir, { recursive: true })
     }
+    this.story = new StoryStore(this.db, this.resolveName, () => this.calendar(), () => this.touch())
   }
 
   get assetsDir(): string {
@@ -300,6 +303,7 @@ export class ProjectStore {
           .prepare("SELECT DISTINCT source_id FROM mentions WHERE target_id = ? AND source_kind = 'entity'")
           .all(id) as { source_id: string }[]
         for (const s of sources) if (s.source_id !== id) this.reindex(s.source_id)
+        for (const s of this.story.sourcesCiting(id)) this.story.reindex(s)
       }
     })()
     this.touch()
@@ -312,6 +316,13 @@ export class ProjectStore {
       this.db.prepare('DELETE FROM entities WHERE id = ?').run(id)
       this.db.prepare("DELETE FROM mentions WHERE source_kind = 'entity' AND source_id = ?").run(id)
       this.db.prepare('DELETE FROM entities_fts WHERE entity_id = ?').run(id)
+      // Retire la fiche des personnages présents dans les scènes.
+      const scenes = this.db.prepare('SELECT id, present FROM story_nodes WHERE present LIKE ?').all(`%${id}%`) as { id: string; present: string }[]
+      for (const sc of scenes) {
+        const list = parseJson<string[]>(sc.present, []).filter((x) => x !== id)
+        this.db.prepare('UPDATE story_nodes SET present = ? WHERE id = ?').run(JSON.stringify(list), sc.id)
+        this.story.reindex(sc.id)
+      }
     })()
     for (const f of files) rmSync(join(this.assetsDir, f), { force: true })
     this.touch()
@@ -379,13 +390,26 @@ export class ProjectStore {
   backlinks(id: string): Backlink[] {
     const rows = this.db
       .prepare(
-        `SELECT m.source_id, m.via, m.alias, m.excerpt, e.name, e.type_id
+        `SELECT 'entity' AS kind, m.source_id, m.via, m.alias, m.excerpt, e.name, e.type_id
          FROM mentions m JOIN entities e ON e.id = m.source_id
          WHERE m.target_id = ? AND m.source_kind = 'entity'
-         ORDER BY e.name COLLATE NOCASE`
+         UNION ALL
+         SELECT 'story' AS kind, m.source_id, m.via, m.alias, m.excerpt, s.title AS name, s.kind AS type_id
+         FROM mentions m JOIN story_nodes s ON s.id = m.source_id
+         WHERE m.target_id = ? AND m.source_kind = 'story'
+         ORDER BY kind, name COLLATE NOCASE`
       )
-      .all(id) as { source_id: string; via: 'text' | 'field'; alias: string | null; excerpt: string; name: string; type_id: string | null }[]
+      .all(id, id) as {
+      kind: 'entity' | 'story'
+      source_id: string
+      via: 'text' | 'field'
+      alias: string | null
+      excerpt: string
+      name: string
+      type_id: string | null
+    }[]
     return rows.map((r) => ({
+      sourceKind: r.kind,
       sourceId: r.source_id,
       sourceName: r.name,
       sourceTypeId: r.type_id,
@@ -496,7 +520,7 @@ export class ProjectStore {
         participants: Array.isArray(f.participants) ? (f.participants.filter((x) => typeof x === 'string') as string[]) : []
       }
     })
-    return { events, lives: this.lifespans() }
+    return { events, lives: this.lifespans(), scenes: this.story.datedScenes() }
   }
 
   /** Détecte les incohérences de dates entre fiches, événements et relations. */
@@ -600,6 +624,7 @@ export class ProjectStore {
         }
       }
     }
+    out.push(...this.story.issues(names, life))
     return out
   }
 

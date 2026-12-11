@@ -11,6 +11,8 @@ import { CalendarEditor } from './CalendarEditor'
 import { FamilyTree } from './FamilyTree'
 import { IssuesView } from './IssuesView'
 import { Timeline } from './Timeline'
+import { StoryView } from './StoryView'
+import { KnowledgeView, Kanban, StoryGraph, ThreadsView } from './StoryBoards'
 import { RelationGraph } from './RelationGraph'
 import { SearchPalette } from './SearchPalette'
 import { TagManager } from './TagManager'
@@ -52,6 +54,11 @@ export function Workspace() {
         {state.view.kind === 'timeline' && <Timeline key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
         {state.view.kind === 'calendar' && <CalendarEditor />}
         {state.view.kind === 'issues' && <IssuesView />}
+        {state.view.kind === 'story' && <StoryView id={state.view.id} />}
+        {state.view.kind === 'kanban' && <Kanban />}
+        {state.view.kind === 'storyGraph' && <StoryGraph />}
+        {state.view.kind === 'threads' && <ThreadsView />}
+        {state.view.kind === 'knowledge' && <KnowledgeView />}
         {state.view.kind === 'none' && <Welcome state={state} />}
       </main>
       {paletteOpen && <SearchPalette onClose={() => setPaletteOpen(false)} />}
@@ -160,6 +167,23 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
           ))}
         </div>
       )}
+
+      <div className="nav-section">
+        <div className="nav-title">Histoire</div>
+        {(
+          [
+            ['story', '✍️', 'Manuscrit'],
+            ['kanban', '🗂', 'Tableau des scènes'],
+            ['storyGraph', '🔀', "Graphe de l'histoire"],
+            ['threads', '🧵', 'Fils narratifs'],
+            ['knowledge', '🤫', 'Qui sait quoi']
+          ] as const
+        ).map(([kind, icon, label]) => (
+          <button key={kind} className={`nav-item ${state.view.kind === kind ? 'active' : ''}`} onClick={() => ws.show({ kind })}>
+            <span className="nav-icon">{icon}</span> {label}
+          </button>
+        ))}
+      </div>
 
       <div className="nav-section">
         <div className="nav-title">Vues</div>

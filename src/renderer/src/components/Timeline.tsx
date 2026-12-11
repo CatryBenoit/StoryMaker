@@ -22,7 +22,7 @@ interface Item {
   point: boolean
   lane: number
   color: string
-  kind: 'event' | 'life'
+  kind: 'event' | 'life' | 'scene'
   ev?: TimelineEvent
 }
 
@@ -36,7 +36,7 @@ interface Row {
 export function Timeline({ focusId }: { focusId?: string }) {
   const state = useWorkspace()
   const cal = state.calendar
-  const [data, setData] = useState<TimelineData>({ events: [], lives: [] })
+  const [data, setData] = useState<TimelineData>({ events: [], lives: [], scenes: [] })
   const [issues, setIssues] = useState<Issue[]>([])
   const [k, setK] = useState(0.05)
   const [offset, setOffset] = useState(0)
@@ -127,6 +127,13 @@ export function Timeline({ focusId }: { focusId?: string }) {
         }
       } else {
         for (const ev of data.events) if (placeOf(ev) === track.id) pushEvent(ev, track.color)
+        // Les scènes datées du manuscrit se placent sur la piste de l'intrigue.
+        if (track.kind === 'story') {
+          for (const sc of data.scenes) {
+            const x0 = scale.X(toDay(sc.date, cal, 'start'))
+            raw.push({ id: sc.id, name: `🎬 ${sc.title}`, x0, x1: x0, point: true, color: '#9a9cab', kind: 'scene' })
+          }
+        }
       }
       raw.sort((a, b) => a.x0 - b.x0)
       const laneEnds: number[] = []
@@ -430,7 +437,7 @@ export function Timeline({ focusId }: { focusId?: string }) {
                   return (
                     <div
                       key={it.id}
-                      className={`tl-item ${it.point ? 'point' : narrow ? 'bar narrow' : 'bar'} ${selected === it.id ? 'selected' : ''} ${issues.some((i) => i.entityIds.includes(it.id)) ? 'has-issue' : ''}`}
+                      className={`tl-item ${it.point ? 'point' : narrow ? 'bar narrow' : 'bar'} ${selected === it.id ? 'selected' : ''} ${issues.some((i) => i.entityIds.includes(it.id) || i.storyIds?.includes(it.id)) ? 'has-issue' : ''} ${it.kind === 'scene' ? 'scene' : ''}`}
                       style={
                         it.point
                           ? { left: left - 6, top: top + 2, ['--c' as string]: look }
@@ -445,7 +452,8 @@ export function Timeline({ focusId }: { focusId?: string }) {
                       }}
                       onDoubleClick={(e) => {
                         e.stopPropagation()
-                        ws.openEntity(it.id)
+                        if (it.kind === 'scene') ws.openStory(it.id)
+                        else ws.openEntity(it.id)
                       }}
                     >
                       {it.point && <span className="tl-diamond" />}

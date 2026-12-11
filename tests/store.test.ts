@@ -211,7 +211,7 @@ test('migration : un projet au schéma 1 passe au dernier schéma', () => {
   // On simule une base créée par la version 1 : on retire ce que la v2 a ajouté.
   pm.open(info.id)
   const db = pm.store.db
-  db.exec('DROP TABLE relations; DROP TABLE relation_types; DROP TABLE tracks;')
+  db.exec('DROP TABLE relations; DROP TABLE relation_types; DROP TABLE tracks; DROP TABLE knowledge; DROP TABLE thread_beats; DROP TABLE threads; DROP TABLE secrets; DROP TABLE story_nodes; DROP TABLE story_fts;')
   // Ancien format : les dates étaient de simples années.
   const old = pm.store.createEntity('character', 'Ancien')
   db.prepare('UPDATE entities SET fields = ? WHERE id = ?').run(JSON.stringify({ birth: 120, death: 180, status: 'Mort' }), old.id)
@@ -220,7 +220,8 @@ test('migration : un projet au schéma 1 passe au dernier schéma', () => {
   db.pragma('user_version = 1')
   pm.close()
   pm.open(info.id)
-  assert.equal(pm.store.db.pragma('user_version', { simple: true }), 3)
+  assert.equal(pm.store.db.pragma('user_version', { simple: true }), 4)
+  assert.deepEqual(pm.store.story.tree(), [])
   assert.deepEqual(pm.store.getEntity(old.id)!.fields, { birth: { y: 120 }, death: { y: 180 }, status: 'Mort' })
   assert.deepEqual(pm.store.listTracks().map((t) => t.id), ['world', 'story'])
   assert.ok(pm.store.getType('event')!.fields.some((f) => f.key === 'track'))

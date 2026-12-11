@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, Tag, Track } from '@shared/types'
+import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, StoryNode, Tag, Track } from '@shared/types'
 import { DEFAULT_CALENDAR, type Calendar, type WorldDate } from '@shared/calendar'
 import { api } from './api'
 
@@ -20,6 +20,11 @@ export type MainView =
   | { kind: 'timeline'; focusId?: string }
   | { kind: 'calendar' }
   | { kind: 'issues' }
+  | { kind: 'story'; id?: string }
+  | { kind: 'kanban' }
+  | { kind: 'storyGraph' }
+  | { kind: 'threads' }
+  | { kind: 'knowledge' }
 
 export interface WorkspaceState {
   project: ProjectInfo | null
@@ -37,6 +42,9 @@ export interface WorkspaceState {
   tracks: Track[]
   /** Date choisie sur la frise : les fiches affichent leur état à cette date. */
   currentDate: WorldDate | null
+  /** Manuscrit : tous les éléments (sans leur texte). */
+  story: StoryNode[]
+  storyById: Map<string, StoryNode>
   filter: ListFilter
   view: MainView
   history: MainView[]
@@ -56,6 +64,8 @@ const empty: WorkspaceState = {
   calendar: DEFAULT_CALENDAR,
   tracks: [],
   currentDate: null,
+  story: [],
+  storyById: new Map(),
   filter: { kind: 'all' },
   view: { kind: 'none' },
   history: []
@@ -81,21 +91,23 @@ class WorkspaceStore {
     if (patch.types) next.typeById = new Map(patch.types.map((t) => [t.id, t]))
     if (patch.relationTypes) next.relationTypeById = new Map(patch.relationTypes.map((t) => [t.id, t]))
     if (patch.entities) next.entityById = new Map(patch.entities.map((e) => [e.id, e]))
+    if (patch.story) next.storyById = new Map(patch.story.map((n) => [n.id, n]))
     this.state = next
     this.listeners.forEach((l) => l())
   }
 
   async load(project: ProjectInfo): Promise<void> {
-    const [types, entities, tags, saved, relationTypes, calendar, tracks] = await Promise.all([
+    const [types, entities, tags, saved, relationTypes, calendar, tracks, story] = await Promise.all([
       api.types.list(),
       api.entities.list(),
       api.tags.list(),
       api.search.listSaved(),
       api.relations.listTypes(),
       api.calendar.get(),
-      api.timeline.tracks()
+      api.timeline.tracks(),
+      api.story.tree()
     ])
-    this.set({ ...empty, project, types, entities, tags, saved, relationTypes, calendar, tracks })
+    this.set({ ...empty, project, types, entities, tags, saved, relationTypes, calendar, tracks, story })
   }
 
   reset(): void {
@@ -117,6 +129,18 @@ class WorkspaceStore {
   async reloadTracks(): Promise<void> {
     this.set({ tracks: await api.timeline.tracks() })
   }
+
+  async reloadStory(): Promise<void> {
+    this.set({ story: await api.story.tree() })
+  }
+
+  /** Met à jour un élément du manuscrit (titre, statut…) sans tout recharger. */
+  upsertStory(node: StoryNode): void {
+    const { content: _content, ...plain } = node as StoryNode & { content?: unknown }
+    this.set({ story: [...this.state.story.filter((n) => n.id !== node.id), plain] })
+  }
+
+  openStory = (id?: string): void => this.show({ kind: 'story', id })
 
   setCurrentDate(currentDate: WorldDate | null): void {
     this.set({ currentDate })

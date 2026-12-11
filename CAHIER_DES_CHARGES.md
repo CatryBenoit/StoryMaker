@@ -196,6 +196,6 @@ saved_searches   (id, name, query JSON)
 | **1. Fiches** ✅ | Types et champs personnalisés, fiche libre et conversion, éditeur TipTap, liens `@` qui suivent le renommage, alias, rétroliens, tags, recherche `Ctrl+K`, images | Le cœur du logiciel est utilisable. |
 | **2. Personnages** ✅ | Relations (types personnalisables, dates), graphe filtrable par type, faction et année, arbre généalogique, étapes clés de l'arc | L'évolution âge / statut / allégeance selon la date arrive avec la chronologie (phase 3). |
 | **3. Chronologie** ✅ | Calendriers, ères, lunes, frise sur plusieurs pistes, champs temporels, filtre « à la date X », incohérences | Dates au jour, au mois ou à l'année ; frise du millénaire au jour avec ères repliables, piste par personnage ; état d'une fiche (âge, statut, faction) à la date choisie. |
-| **4. Écriture** | Arborescence et embranchements, kanban, modèles, éditeur avec panneau latéral, fils narratifs, savoir par point de vue | |
+| **4. Écriture** ✅ | Arborescence et embranchements, kanban, modèles, éditeur avec panneau latéral, fils narratifs, savoir par point de vue | Manuscrit avec glisser-déposer, branches et graphe, comparaison et copie de scènes entre branches ; scènes datées sur la frise et vérifiées (personnage mort, indice non résolu, secret utilisé trop tôt). |
 | **5. Outils de création** | Générateurs, constructeur de langue, systèmes du monde, questionnaires | |
 | **6. IA** | Assistant, vérificateur de cohérence, suggestions, extraction automatique | |

@@ -3,7 +3,7 @@ import type { FieldDef } from '@shared/types'
 import { ARC_STEPS_FIELD, BUILTIN_RELATION_TYPES, BUILTIN_TRACKS, BUILTIN_TYPES } from './builtinTypes'
 
 /** Version du schéma de la base. À incrémenter avec une nouvelle migration. */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const MIGRATIONS: Record<number, string | ((db: Database.Database) => void)> = {
   1: `
@@ -186,7 +186,64 @@ const MIGRATIONS: Record<number, string | ((db: Database.Database) => void)> = {
       }
       if (changed) updateEntity.run(JSON.stringify(fields), e.id)
     }
-  }
+  },
+
+  // Phase 4 : manuscrit (arborescence, branches), fils narratifs, secrets et connaissances.
+  4: `
+    CREATE TABLE story_nodes (
+      id          TEXT PRIMARY KEY,
+      parent_id   TEXT REFERENCES story_nodes(id) ON DELETE CASCADE,
+      kind        TEXT NOT NULL,
+      sort        REAL NOT NULL DEFAULT 0,
+      title       TEXT NOT NULL,
+      summary     TEXT NOT NULL DEFAULT '',
+      status      TEXT NOT NULL DEFAULT 'idea',
+      content     TEXT,
+      story_date  TEXT,
+      location_id TEXT REFERENCES entities(id) ON DELETE SET NULL,
+      pov_id      TEXT REFERENCES entities(id) ON DELETE SET NULL,
+      present     TEXT NOT NULL DEFAULT '[]',
+      word_goal   INTEGER,
+      words       INTEGER NOT NULL DEFAULT 0,
+      created_at  INTEGER NOT NULL,
+      updated_at  INTEGER NOT NULL
+    );
+    CREATE INDEX story_parent ON story_nodes(parent_id, sort);
+
+    CREATE TABLE threads (
+      id          TEXT PRIMARY KEY,
+      name        TEXT NOT NULL,
+      kind        TEXT NOT NULL DEFAULT 'subplot',
+      color       TEXT NOT NULL DEFAULT '#888888',
+      description TEXT NOT NULL DEFAULT '',
+      sort        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE thread_beats (
+      id        TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+      scene_id  TEXT NOT NULL REFERENCES story_nodes(id) ON DELETE CASCADE,
+      kind      TEXT NOT NULL DEFAULT 'setup',
+      note      TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE secrets (
+      id          TEXT PRIMARY KEY,
+      title       TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      sort        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE knowledge (
+      id        TEXT PRIMARY KEY,
+      secret_id TEXT NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+      entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+      scene_id  TEXT NOT NULL REFERENCES story_nodes(id) ON DELETE CASCADE,
+      kind      TEXT NOT NULL DEFAULT 'learns',
+      note      TEXT NOT NULL DEFAULT ''
+    );
+    CREATE VIRTUAL TABLE story_fts USING fts5(
+      node_id UNINDEXED, title, body,
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+  `
 }
 
 /** Met la base au dernier schéma et ajoute les types fournis manquants. */

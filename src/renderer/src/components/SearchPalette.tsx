@@ -1,22 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { SearchResult } from '@shared/types'
+import type { SearchResult, StorySearchResult } from '@shared/types'
+import { STORY_KIND_ICON, STORY_KIND_LABEL } from '@shared/story'
 import { api } from '../api'
 import { createEntity } from '../actions'
 import { matchEntities, typeLook, useWorkspace, ws } from '../state'
 
-type Row = { kind: 'entity'; id: string; snippet: string | null } | { kind: 'create'; name: string } | { kind: 'advanced' }
+type Row = { kind: 'entity'; id: string; snippet: string | null } | { kind: 'story'; id: string; snippet: string | null } | { kind: 'create'; name: string } | { kind: 'advanced' }
 
 /** Recherche rapide (Ctrl+K) : noms, alias et contenu des fiches. */
 export function SearchPalette({ onClose }: { onClose: () => void }) {
   const state = useWorkspace()
   const [query, setQuery] = useState('')
   const [fullText, setFullText] = useState<SearchResult[]>([])
+  const [storyHits, setStoryHits] = useState<StorySearchResult[]>([])
   const [index, setIndex] = useState(0)
 
   useEffect(() => {
     const q = query.trim()
     if (!q) {
       setFullText([])
+      setStoryHits([])
       return
     }
     const t = setTimeout(() => {
@@ -24,6 +27,10 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         .run({ text: q })
         .then(setFullText)
         .catch(() => setFullText([]))
+      api.story
+        .search(q)
+        .then(setStoryHits)
+        .catch(() => setStoryHits([]))
     }, 120)
     return () => clearTimeout(t)
   }, [query])
@@ -42,11 +49,12 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       seen.add(r.entity.id)
       out.push({ kind: 'entity', id: r.entity.id, snippet: r.snippet })
     }
+    for (const r of storyHits.slice(0, 10)) out.push({ kind: 'story', id: r.node.id, snippet: r.snippet })
     const q = query.trim()
     if (q && !byName.some((m) => m.entity.name.toLowerCase() === q.toLowerCase())) out.push({ kind: 'create', name: q })
     out.push({ kind: 'advanced' })
     return out
-  }, [state.entities, query, fullText])
+  }, [state.entities, query, fullText, storyHits])
 
   useEffect(() => setIndex(0), [query])
 
@@ -54,6 +62,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
     if (!row) return
     onClose()
     if (row.kind === 'entity') ws.openEntity(row.id)
+    else if (row.kind === 'story') ws.openStory(row.id)
     else if (row.kind === 'create') createEntity(null, row.name)
     else ws.show({ kind: 'search' })
   }
@@ -64,7 +73,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         <input
           className="palette-input"
           autoFocus
-          placeholder="Chercher une fiche, un mot dans les notes…"
+          placeholder="Chercher une fiche, une scène, un mot dans les textes…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -89,6 +98,20 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
                   <span className="palette-icon">🧭</span> Recherche avancée (filtres par type, tag, champ…)
                 </button>
               )
+            if (row.kind === 'story') {
+              const n = state.storyById.get(row.id)
+              if (!n) return null
+              return (
+                <button key={`s${row.id}`} className={`palette-row ${active}`} onMouseEnter={() => setIndex(i)} onClick={() => choose(row)}>
+                  <span className="palette-icon">{STORY_KIND_ICON[n.kind]}</span>
+                  <span className="grow">
+                    <span>{n.title}</span>
+                    {row.snippet && <Snippet text={row.snippet} />}
+                  </span>
+                  <span className="muted small">{STORY_KIND_LABEL[n.kind]}</span>
+                </button>
+              )
+            }
             const e = state.entityById.get(row.id)
             if (!e) return null
             const look = typeLook(state, e.typeId)

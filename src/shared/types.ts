@@ -155,6 +155,8 @@ export interface TimelineEvent {
 export interface TimelineData {
   events: TimelineEvent[]
   lives: Lifespan[]
+  /** Scènes datées du manuscrit (affichées sur la piste de l'intrigue). */
+  scenes: { id: string; title: string; date: WorldDate; characters: string[] }[]
 }
 
 /** Incohérence détectée dans le lore. */
@@ -163,6 +165,100 @@ export interface Issue {
   severity: 'error' | 'warning'
   message: string
   entityIds: string[]
+  /** Éléments du manuscrit concernés (scènes…). */
+  storyIds?: string[]
+}
+
+// ───────────── Écriture (phase 4) ─────────────
+
+/** Tome, partie, chapitre, scène, ou branche (version alternative de la suite). */
+export type StoryKind = 'book' | 'part' | 'chapter' | 'scene' | 'branch'
+export type SceneStatus = 'idea' | 'draft' | 'review' | 'done'
+
+export interface StoryNode {
+  id: string
+  parentId: string | null
+  kind: StoryKind
+  sort: number
+  title: string
+  summary: string
+  status: SceneStatus
+  /** Date dans le monde où se passe la scène. */
+  storyDate: WorldDate | null
+  locationId: string | null
+  /** Personnage dont on suit le point de vue. */
+  povId: string | null
+  /** Personnages présents. */
+  present: string[]
+  wordGoal: number | null
+  words: number
+  /** Fiches mentionnées avec @ dans le texte. */
+  mentions: string[]
+  updatedAt: number
+}
+
+export interface StoryNodeFull extends StoryNode {
+  content: RichNode | null
+}
+
+export interface StoryPatch {
+  title?: string
+  summary?: string
+  status?: SceneStatus
+  content?: RichNode | null
+  storyDate?: WorldDate | null
+  locationId?: string | null
+  povId?: string | null
+  present?: string[]
+  wordGoal?: number | null
+  kind?: StoryKind
+}
+
+export interface StorySearchResult {
+  node: StoryNode
+  snippet: string | null
+}
+
+export type ThreadKind = 'subplot' | 'mystery' | 'clue'
+export type BeatKind = 'setup' | 'development' | 'payoff'
+
+/** Fil narratif : intrigue secondaire, mystère ou indice. */
+export interface Thread {
+  id: string
+  name: string
+  kind: ThreadKind
+  color: string
+  description: string
+  sort: number
+}
+
+/** Moment d'un fil narratif dans une scène. */
+export interface ThreadBeat {
+  id: string
+  threadId: string
+  sceneId: string
+  kind: BeatKind
+  note: string
+}
+
+/** Information que les personnages peuvent connaître ou ignorer. */
+export interface Secret {
+  id: string
+  title: string
+  description: string
+  sort: number
+}
+
+/** 'learns' = le personnage l'apprend dans la scène ; 'uses' = il agit ou parle en le sachant. */
+export type KnowledgeKind = 'learns' | 'uses'
+
+export interface Knowledge {
+  id: string
+  secretId: string
+  entityId: string
+  sceneId: string
+  kind: KnowledgeKind
+  note: string
 }
 
 export interface EntityPatch {
@@ -175,6 +271,8 @@ export interface EntityPatch {
 }
 
 export interface Backlink {
+  /** 'entity' = une fiche ; 'story' = un élément du manuscrit (scène, chapitre…). */
+  sourceKind: 'entity' | 'story'
   sourceId: string
   sourceName: string
   sourceTypeId: string | null
@@ -284,6 +382,35 @@ export interface StoryApi {
     saveTrack(track: Track): Promise<Track>
     removeTrack(id: string): Promise<void>
     data(): Promise<TimelineData>
+    issues(): Promise<Issue[]>
+  }
+  story: {
+    tree(): Promise<StoryNode[]>
+    get(id: string): Promise<StoryNodeFull | null>
+    /** Crée un élément dans `parentId` (null = racine), après `afterId` ou à la fin. */
+    create(parentId: string | null, kind: StoryKind, title: string, afterId?: string | null): Promise<StoryNode>
+    update(id: string, patch: StoryPatch): Promise<StoryNodeFull>
+    /** Déplace un élément dans `parentId`, à la position `index` parmi ses frères. */
+    move(id: string, parentId: string | null, index: number): Promise<void>
+    remove(id: string): Promise<void>
+    /** Copie un élément (et son contenu) dans un autre parent : sert à reprendre une scène d'une branche dans une autre. */
+    copy(id: string, parentId: string | null): Promise<StoryNode>
+    /** Sépare l'histoire en branches après `afterId` ; la suite actuelle passe dans la première branche. */
+    branch(afterId: string, names: string[]): Promise<StoryNode[]>
+    applyTemplate(parentId: string | null, templateId: string): Promise<StoryNode[]>
+    search(text: string): Promise<StorySearchResult[]>
+    threads(): Promise<Thread[]>
+    saveThread(t: Thread): Promise<Thread>
+    removeThread(id: string): Promise<void>
+    beats(): Promise<ThreadBeat[]>
+    saveBeat(b: ThreadBeat): Promise<ThreadBeat>
+    removeBeat(id: string): Promise<void>
+    secrets(): Promise<Secret[]>
+    saveSecret(s: Secret): Promise<Secret>
+    removeSecret(id: string): Promise<void>
+    knowledge(): Promise<Knowledge[]>
+    saveKnowledge(k: Knowledge): Promise<Knowledge>
+    removeKnowledge(id: string): Promise<void>
     issues(): Promise<Issue[]>
   }
   tags: {

@@ -24,12 +24,14 @@ npm run typecheck
 |---|---|
 | `src/main/` | Processus principal (Node) : base SQLite, projets, export/import `.storymaker` |
 | `src/main/store.ts` | Fiches, types, mentions, rétroliens, tags, recherche, images d'un projet |
+| `src/main/story.ts` | Manuscrit : arborescence, branches, fils narratifs, secrets et alertes |
 | `src/main/projects.ts` | Liste des projets, duplication, corbeille, archive `.storymaker` |
 | `src/main/schema.ts` | Schéma de la base et migrations (`PRAGMA user_version`) |
 | `src/preload/` | Pont sécurisé entre l'interface et le processus principal |
 | `src/renderer/` | Interface React (éditeur TipTap avec mentions `@`, graphe Cytoscape, arbre dagre) |
 | `src/renderer/src/familyLayout.ts` | Construction et disposition de l'arbre généalogique |
 | `src/renderer/src/timelineScale.ts` | Échelle de la frise (zoom, ères repliées, graduations) |
+| `src/shared/story.ts` | Ordre de lecture avec branches, graphe de l'histoire, modèles de structure |
 | `src/shared/calendar.ts` | Calendrier du monde : dates, ères, lunes, jours de la semaine, champs qui évoluent dans le temps |
 | `src/shared/types.ts` | Types partagés et liste des appels disponibles |
 | `tests/` | Tests exécutés avec le Node d'Electron |

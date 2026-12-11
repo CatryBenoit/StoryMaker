@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Backlink, Entity, EntityPatch, RichNode } from '@shared/types'
+import type { Backlink, Entity, EntityPatch, RichNode, StoryKind } from '@shared/types'
+import { STORY_KIND_ICON } from '@shared/story'
 import { api, assetUrl, errorMessage } from '../api'
 import { typeLook, useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
@@ -287,7 +288,7 @@ function Backlinks({ id }: { id: string }) {
         .catch(() => setLinks([]))
     }, 150)
     return () => clearTimeout(t)
-  }, [id, state.entities])
+  }, [id, state.entities, state.story])
 
   const grouped = useMemo(() => {
     const text = (links ?? []).filter((l) => l.via === 'text')
@@ -298,7 +299,7 @@ function Backlinks({ id }: { id: string }) {
   return (
     <aside className="backlinks">
       <h3 className="section-title">Mentionnée dans</h3>
-      {links && grouped.text.length === 0 && <p className="muted small">Aucune fiche ne mentionne celle-ci. Tape @ dans un texte pour créer un lien.</p>}
+      {links && grouped.text.length === 0 && <p className="muted small">Aucune fiche ni scène ne mentionne celle-ci. Tape @ dans un texte pour créer un lien.</p>}
       {grouped.text.map((l, i) => (
         <BacklinkItem key={`${l.sourceId}-${i}`} l={l} />
       ))}
@@ -316,6 +317,17 @@ function Backlinks({ id }: { id: string }) {
 
 function BacklinkItem({ l }: { l: Backlink }) {
   const state = useWorkspace()
+  if (l.sourceKind === 'story') {
+    const n = state.storyById.get(l.sourceId)
+    return (
+      <button className="backlink story" onClick={() => ws.openStory(l.sourceId)}>
+        <div className="backlink-title">
+          {STORY_KIND_ICON[(n?.kind ?? l.sourceTypeId ?? 'scene') as StoryKind]} {n?.title ?? l.sourceName}
+        </div>
+        <div className="backlink-excerpt">{l.excerpt}</div>
+      </button>
+    )
+  }
   const source = state.entityById.get(l.sourceId)
   const look = typeLook(state, source?.typeId ?? l.sourceTypeId)
   return (

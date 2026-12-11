@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'elect
 import { join, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Calendar } from '@shared/calendar'
-import type { AssetKind, EntityPatch, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag, Track } from '@shared/types'
+import type { AssetKind, EntityPatch, Knowledge, Secret, StoryKind, StoryPatch, Thread, ThreadBeat, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag, Track } from '@shared/types'
 import { ARCHIVE_EXTENSION, ProjectManager } from './projects'
 import { IMAGE_EXTENSIONS } from './store'
 
@@ -121,6 +121,33 @@ function registerIpc(): void {
     removeTrack: (id: string) => store().removeTrack(id),
     data: () => store().timelineData(),
     issues: () => store().issues()
+  })
+
+  const story = () => projects.store.story
+  expose('story', {
+    tree: () => story().tree(),
+    get: (id: string) => story().get(id),
+    create: (parentId: string | null, kind: StoryKind, title: string, afterId?: string | null) => story().create(parentId, kind, title, afterId),
+    update: (id: string, patch: StoryPatch) => story().update(id, patch),
+    move: (id: string, parentId: string | null, index: number) => story().move(id, parentId, index),
+    remove: (id: string) => story().remove(id),
+    copy: (id: string, parentId: string | null) => story().copy(id, parentId),
+    branch: (afterId: string, names: string[]) => story().branch(afterId, names),
+    applyTemplate: (parentId: string | null, templateId: string) => story().applyTemplate(parentId, templateId),
+    search: (text: string) => story().search(text),
+    threads: () => story().threads(),
+    saveThread: (t: Thread) => story().saveThread(t),
+    removeThread: (id: string) => story().removeThread(id),
+    beats: () => story().beats(),
+    saveBeat: (b: ThreadBeat) => story().saveBeat(b),
+    removeBeat: (id: string) => story().removeBeat(id),
+    secrets: () => story().secrets(),
+    saveSecret: (s: Secret) => story().saveSecret(s),
+    removeSecret: (id: string) => story().removeSecret(id),
+    knowledge: () => story().knowledge(),
+    saveKnowledge: (k: Knowledge) => story().saveKnowledge(k),
+    removeKnowledge: (id: string) => story().removeKnowledge(id),
+    issues: () => projects.store.issues().filter((i) => i.storyIds?.length)
   })
 
   expose('tags', {
