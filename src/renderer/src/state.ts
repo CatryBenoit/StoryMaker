@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, StoryNode, Tag, Track } from '@shared/types'
 import { DEFAULT_CALENDAR, type Calendar, type WorldDate } from '@shared/calendar'
 import { api } from './api'
+import type { AiSuggestKind, AiTarget } from '@shared/ai'
 
 export type ListFilter =
   | { kind: 'all' }
@@ -26,6 +27,9 @@ export type MainView =
   | { kind: 'threads' }
   | { kind: 'knowledge' }
   | { kind: 'tools' }
+  | { kind: 'ai'; tab?: AiTab; target?: AiTarget; suggest?: AiSuggestKind; run?: number }
+
+export type AiTab = 'ask' | 'check' | 'ideas' | 'extract' | 'settings'
 
 export interface WorkspaceState {
   project: ProjectInfo | null

@@ -8,6 +8,7 @@ import { DateInput } from './DateInput'
 import { ui } from './Dialogs'
 import { EntityChip, EntityPicker } from './EntityPicker'
 import { RichEditor } from './RichEditor'
+import { AiButtons } from './AiView'
 
 const BEAT_LABEL = { setup: 'Mise en place', development: 'Développement', payoff: 'Résolution' } as const
 const KNOW_LABEL = { learns: 'apprend', uses: 'utilise' } as const
@@ -409,6 +410,7 @@ function StoryNodeEditor({ id }: { id: string }) {
             <button className="btn small ghost" onClick={() => ws.show({ kind: 'storyGraph' })}>
               Graphe de l'histoire
             </button>
+            <AiButtons target={{ kind: 'story', id: node.id }} suggest="twist" />
           </div>
         </div>
 

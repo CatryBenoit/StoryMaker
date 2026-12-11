@@ -11,6 +11,7 @@ import { StateAtDate } from './StateAtDate'
 import { RichEditor } from './RichEditor'
 import { TagInput } from './TagInput'
 import { LanguageBuilder, Questionnaire } from './ToolsView'
+import { AiButtons } from './AiView'
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error'
 
@@ -174,6 +175,10 @@ export function EntityEditor({ id }: { id: string }) {
                 <span className={`save-state ${saveState}`}>
                   {saveState === 'saved' ? '✓ Enregistré' : saveState === 'saving' ? 'Enregistrement…' : saveState === 'error' ? '⚠ Erreur' : '…'}
                 </span>
+                <AiButtons
+                  target={{ kind: 'entity', id }}
+                  suggest={entity.typeId === 'character' ? 'motivation' : entity.typeId === 'place' ? 'description' : undefined}
+                />
                 <button className="btn small danger ghost" onClick={remove}>
                   Supprimer
                 </button>

@@ -2,6 +2,7 @@
 
 import type { Calendar, WorldDate } from './calendar'
 import type { Question } from './questionnaires'
+import type { AiAnswer, AiChatTurn, AiCheckReport, AiExtracted, AiIdea, AiResult, AiSettingsPatch, AiStatus, AiSuggestKind, AiTarget } from './ai'
 
 /** Document TipTap / ProseMirror sérialisé en JSON. */
 export interface RichNode {
@@ -413,6 +414,18 @@ export interface StoryApi {
     saveKnowledge(k: Knowledge): Promise<Knowledge>
     removeKnowledge(id: string): Promise<void>
     issues(): Promise<Issue[]>
+  }
+  ai: {
+    status(): Promise<AiStatus>
+    configure(patch: AiSettingsPatch): Promise<AiStatus>
+    /** Petit appel pour vérifier la clé et le modèle. */
+    test(): Promise<AiResult<string>>
+    /** Question sur le lore ; le texte arrive aussi morceau par morceau (onAiDelta). */
+    ask(question: string, history: AiChatTurn[], requestId?: string): Promise<AiResult<AiAnswer>>
+    cancel(requestId: string): Promise<void>
+    check(target: AiTarget): Promise<AiResult<AiCheckReport>>
+    suggest(kind: AiSuggestKind, target: AiTarget | null, request: string): Promise<AiResult<AiIdea[]>>
+    extract(text: string): Promise<AiResult<AiExtracted[]>>
   }
   tools: {
     /** Listes de questions personnalisées, par type de fiche. */

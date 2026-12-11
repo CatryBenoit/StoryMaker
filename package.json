@@ -13,6 +13,7 @@
     "postinstall": "node node_modules/electron/install.js && electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
     "@dagrejs/dagre": "^3.1.4",
     "@tiptap/extension-mention": "^3.35.2",
     "@tiptap/extension-placeholder": "^3.35.2",

@@ -1,11 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
-import { join, basename } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } from 'electron'
+import { join, basename, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Calendar } from '@shared/calendar'
 import type { AssetKind, EntityPatch, Knowledge, Secret, StoryKind, StoryPatch, Thread, ThreadBeat, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag, Track } from '@shared/types'
 import type { Question } from '@shared/questionnaires'
 import { ARCHIVE_EXTENSION, ProjectManager } from './projects'
 import { IMAGE_EXTENSIONS } from './store'
+import { AiService, type KeyVault } from './ai'
+import type { AiChatTurn, AiSettingsPatch, AiSuggestKind, AiTarget } from '@shared/ai'
 
 // Schéma privé pour afficher les images du projet ouvert : sm-asset://p/<fichier>
 protocol.registerSchemesAsPrivileged([
@@ -14,6 +16,21 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null
 let projects: ProjectManager
+let ai: AiService
+
+/** La clé API est chiffrée par le trousseau du système quand il existe. */
+const vault: KeyVault = {
+  secure: () =>
+    safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+  encrypt: (plain) =>
+    safeStorage.isEncryptionAvailable()
+      ? `os:${safeStorage.encryptString(plain).toString('base64')}`
+      : `b64:${Buffer.from(plain, 'utf8').toString('base64')}`,
+  decrypt: (stored) =>
+    stored.startsWith('os:')
+      ? safeStorage.decryptString(Buffer.from(stored.slice(3), 'base64'))
+      : Buffer.from(stored.replace(/^b64:/, ''), 'base64').toString('utf8')
+}
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -151,6 +168,17 @@ function registerIpc(): void {
     issues: () => projects.store.issues().filter((i) => i.storyIds?.length)
   })
 
+  expose('ai', {
+    status: () => ai.status(),
+    configure: (patch: AiSettingsPatch) => ai.configure(patch),
+    test: () => ai.test(),
+    ask: (question: string, history: AiChatTurn[], requestId?: string) => ai.ask(store(), question, history, requestId),
+    cancel: (requestId: string) => ai.cancel(requestId),
+    check: (target: AiTarget) => ai.check(store(), target),
+    suggest: (kind: AiSuggestKind, target: AiTarget | null, request: string) => ai.suggest(store(), kind, target, request),
+    extract: (text: string) => ai.extract(store(), text)
+  })
+
   expose('tools', {
     questions: () => store().customQuestions(),
     saveQuestions: (typeId: string, list: Question[] | null) => store().saveQuestions(typeId, list)
@@ -190,6 +218,13 @@ app.whenReady().then(() => {
   // STORYMAKER_DATA_DIR permet d'utiliser un autre dossier de données (tests).
   const dataDir = process.env.STORYMAKER_DATA_DIR || join(app.getPath('userData'), 'projects')
   projects = new ProjectManager(dataDir, (p) => shell.trashItem(p))
+  // Réglages de l'assistant IA : à côté des projets, jamais dans un projet (ni dans ses exports).
+  const aiFile = process.env.STORYMAKER_DATA_DIR ? join(dirname(dataDir), 'ai-settings.json') : join(app.getPath('userData'), 'ai-settings.json')
+  ai = new AiService(aiFile, vault, {
+    // STORYMAKER_AI_BASE_URL permet de viser un faux serveur (tests).
+    baseURL: process.env.STORYMAKER_AI_BASE_URL || undefined,
+    onDelta: (requestId, text) => win?.webContents.send('ai:delta', { requestId, text })
+  })
 
   // Sert uniquement les fichiers du dossier d'images du projet ouvert.
   protocol.handle('sm-asset', (request) => {

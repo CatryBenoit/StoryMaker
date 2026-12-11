@@ -13,6 +13,7 @@ import { IssuesView } from './IssuesView'
 import { Timeline } from './Timeline'
 import { StoryView } from './StoryView'
 import { ToolsView } from './ToolsView'
+import { AiView } from './AiView'
 import { KnowledgeView, Kanban, StoryGraph, ThreadsView } from './StoryBoards'
 import { RelationGraph } from './RelationGraph'
 import { SearchPalette } from './SearchPalette'
@@ -61,6 +62,7 @@ export function Workspace() {
         {state.view.kind === 'threads' && <ThreadsView />}
         {state.view.kind === 'knowledge' && <KnowledgeView />}
         {state.view.kind === 'tools' && <ToolsView />}
+        {state.view.kind === 'ai' && <AiView {...state.view} />}
         {state.view.kind === 'none' && <Welcome state={state} />}
       </main>
       {paletteOpen && <SearchPalette onClose={() => setPaletteOpen(false)} />}
@@ -210,6 +212,9 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
       <div className="sidebar-footer">
         <button className={`nav-item ${state.view.kind === 'tools' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'tools' })}>
           <span className="nav-icon">🧰</span> Outils de création
+        </button>
+        <button className={`nav-item ${state.view.kind === 'ai' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'ai' })}>
+          <span className="nav-icon">✨</span> Assistant IA
         </button>
         <button className={`nav-item ${state.view.kind === 'search' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'search' })}>
           <span className="nav-icon">🧭</span> Recherche avancée

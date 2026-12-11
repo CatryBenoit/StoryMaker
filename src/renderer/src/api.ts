@@ -1,10 +1,12 @@
 import type { StoryApi } from '@shared/types'
+import type { AiDelta } from '@shared/ai'
 
 declare global {
   interface Window {
     storyBridge: {
       invoke(group: string, method: string, args: unknown[]): Promise<unknown>
       pathForFile(file: File): string
+      onAiDelta(cb: (d: AiDelta) => void): () => void
     }
   }
 }
@@ -26,6 +28,7 @@ export const api: StoryApi = {
   timeline: group('timeline'),
   story: group('story'),
   tools: group('tools'),
+  ai: group('ai'),
   tags: group('tags'),
   search: group('search'),
   assets: group('assets')
@@ -40,3 +43,6 @@ export function errorMessage(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   return msg.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
+
+/** S'abonne au texte de l'assistant IA qui s'écrit. */
+export const onAiDelta = (cb: (d: AiDelta) => void): (() => void) => window.storyBridge.onAiDelta(cb)
