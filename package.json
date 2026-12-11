@@ -13,6 +13,7 @@
     "postinstall": "node node_modules/electron/install.js && electron-rebuild -f -w better-sqlite3"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@tiptap/extension-mention": "^3.35.2",
     "@tiptap/extension-placeholder": "^3.35.2",
     "@tiptap/pm": "^3.35.2",
@@ -21,6 +22,7 @@
     "@tiptap/suggestion": "^3.35.2",
     "adm-zip": "^0.6.1",
     "better-sqlite3": "^13.2.0",
+    "cytoscape": "^3.35.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

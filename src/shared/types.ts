@@ -19,6 +19,7 @@ export type FieldKind =
   | 'link'
   | 'links'
   | 'image'
+  | 'steps'
 
 export interface FieldDef {
   /** Clé stable : ne change pas quand on renomme le champ. */
@@ -33,6 +34,15 @@ export interface FieldDef {
   section?: string
 }
 
+/** Étape d'un arc ou d'une liste ordonnée (champ de type `steps`). */
+export interface Step {
+  id: string
+  title: string
+  /** Moment libre (« Chapitre 3 », « an 250 »…). */
+  when: string
+  note: string
+}
+
 export interface EntityType {
   id: string
   name: string
@@ -41,6 +51,32 @@ export interface EntityType {
   fields: FieldDef[]
   builtin: boolean
   sort: number
+}
+
+/** Rôle d'un type de relation dans l'arbre généalogique. */
+export type FamilyRole = 'parent' | 'spouse' | 'sibling'
+
+export interface RelationType {
+  id: string
+  /** Libellé vu depuis la fiche « source » (ex. « Parent de »). */
+  label: string
+  /** Libellé vu depuis la fiche « cible » (ex. « Enfant de »). null = relation symétrique. */
+  inverseLabel: string | null
+  color: string
+  family: FamilyRole | null
+  builtin: boolean
+  sort: number
+}
+
+export interface Relation {
+  id: string
+  typeId: string
+  fromId: string
+  toId: string
+  /** Années de début et de fin (null = inconnue / toujours). */
+  start: number | null
+  end: number | null
+  note: string
 }
 
 export interface Tag {
@@ -77,6 +113,12 @@ export interface Entity extends EntitySummary {
   fields: Record<string, unknown>
   gallery: Asset[]
   createdAt: number
+}
+
+export interface Lifespan {
+  id: string
+  birth: number | null
+  death: number | null
 }
 
 export interface EntityPatch {
@@ -173,6 +215,17 @@ export interface StoryApi {
     remove(id: string): Promise<void>
     backlinks(id: string): Promise<Backlink[]>
     setTags(id: string, tagIds: string[]): Promise<void>
+    /** Années de naissance et de mort (champs « birth » / « death ») de toutes les fiches qui en ont. */
+    lifespans(): Promise<Lifespan[]>
+  }
+  relations: {
+    listTypes(): Promise<RelationType[]>
+    saveType(type: RelationType): Promise<RelationType>
+    removeType(id: string): Promise<void>
+    /** Toutes les relations du projet, ou seulement celles d'une fiche. */
+    list(entityId?: string): Promise<Relation[]>
+    save(relation: Relation): Promise<Relation>
+    remove(id: string): Promise<void>
   }
   tags: {
     list(): Promise<Tag[]>

@@ -16,6 +16,10 @@ import type {
   SavedSearch,
   SearchQuery,
   SearchResult,
+  Lifespan,
+  Relation,
+  RelationType,
+  Step,
   Tag
 } from '@shared/types'
 import { FREE_TYPE } from '@shared/types'
@@ -334,6 +338,9 @@ export class ProjectStore {
       const v = fields[def.key]
       if (typeof v === 'string' && (def.kind === 'text' || def.kind === 'longtext' || def.kind === 'select')) fieldText.push(v)
       if (typeof v === 'number') fieldText.push(String(v))
+      if (def.kind === 'steps' && Array.isArray(v)) {
+        for (const st of v as Step[]) fieldText.push([st.title, st.when, st.note].filter(Boolean).join(' '))
+      }
     }
     const body = [toPlainText(content, this.resolveName), ...fieldText].join('\n')
     const aliases = parseJson<string[]>(r.aliases, []).join(' ')
@@ -377,6 +384,128 @@ export class ProjectStore {
       alias: r.alias,
       excerpt: r.excerpt
     }))
+  }
+
+  lifespans(): Lifespan[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, json_extract(fields, '$.birth') AS birth, json_extract(fields, '$.death') AS death
+         FROM entities WHERE birth IS NOT NULL OR death IS NOT NULL`
+      )
+      .all() as { id: string; birth: unknown; death: unknown }[]
+    const num = (v: unknown) => (typeof v === 'number' ? v : null)
+    return rows.map((r) => ({ id: r.id, birth: num(r.birth), death: num(r.death) }))
+  }
+
+  // ───────────── Relations ─────────────
+
+  listRelationTypes(): RelationType[] {
+    return (
+      this.db.prepare('SELECT * FROM relation_types ORDER BY sort, label').all() as {
+        id: string
+        label: string
+        inverse_label: string | null
+        color: string
+        family: string | null
+        builtin: number
+        sort: number
+      }[]
+    ).map((r) => ({
+      id: r.id,
+      label: r.label,
+      inverseLabel: r.inverse_label || null,
+      color: r.color,
+      family: (r.family as RelationType['family']) || null,
+      builtin: r.builtin === 1,
+      sort: r.sort
+    }))
+  }
+
+  saveRelationType(t: RelationType): RelationType {
+    const id = t.id || randomUUID()
+    const existing = this.db.prepare('SELECT builtin, family, sort FROM relation_types WHERE id = ?').get(id) as
+      | { builtin: number; family: string | null; sort: number }
+      | undefined
+    const sort =
+      existing?.sort ?? (this.db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM relation_types').get() as { s: number }).s
+    // Le rôle familial des types fournis ne change pas : l'arbre généalogique en dépend.
+    const family = existing?.builtin ? existing.family : t.family
+    this.db
+      .prepare(
+        `INSERT INTO relation_types (id, label, inverse_label, color, family, builtin, sort)
+         VALUES (@id, @label, @inverse, @color, @family, @builtin, @sort)
+         ON CONFLICT(id) DO UPDATE SET label = excluded.label, inverse_label = excluded.inverse_label,
+           color = excluded.color, family = excluded.family`
+      )
+      .run({
+        id,
+        label: t.label.trim() || 'Relation',
+        inverse: t.inverseLabel?.trim() || null,
+        color: t.color || '#888888',
+        family: family ?? null,
+        builtin: existing?.builtin ?? 0,
+        sort
+      })
+    this.touch()
+    return this.listRelationTypes().find((r) => r.id === id)!
+  }
+
+  /** Supprime un type de relation personnalisé et toutes les relations de ce type. */
+  removeRelationType(id: string): void {
+    const row = this.db.prepare('SELECT builtin FROM relation_types WHERE id = ?').get(id) as { builtin: number } | undefined
+    if (!row) return
+    if (row.builtin) throw new Error('Les types de relations fournis ne peuvent pas être supprimés.')
+    this.db.prepare('DELETE FROM relation_types WHERE id = ?').run(id)
+    this.touch()
+  }
+
+  listRelations(entityId?: string): Relation[] {
+    const rows = (
+      entityId
+        ? this.db.prepare('SELECT * FROM relations WHERE from_id = ? OR to_id = ? ORDER BY created_at').all(entityId, entityId)
+        : this.db.prepare('SELECT * FROM relations ORDER BY created_at').all()
+    ) as { id: string; type_id: string; from_id: string; to_id: string; start_year: number | null; end_year: number | null; note: string }[]
+    return rows.map((r) => ({
+      id: r.id,
+      typeId: r.type_id,
+      fromId: r.from_id,
+      toId: r.to_id,
+      start: r.start_year,
+      end: r.end_year,
+      note: r.note
+    }))
+  }
+
+  saveRelation(rel: Relation): Relation {
+    if (rel.fromId === rel.toId) throw new Error('Une fiche ne peut pas être en relation avec elle-même.')
+    const type = this.listRelationTypes().find((t) => t.id === rel.typeId)
+    if (!type) throw new Error('Type de relation inconnu.')
+    if (!this.row(rel.fromId) || !this.row(rel.toId)) throw new Error('Fiche introuvable.')
+    const id = rel.id || randomUUID()
+    // Pas de doublon : même type, mêmes fiches (dans les deux sens si la relation est symétrique).
+    const dup = this.db
+      .prepare(
+        `SELECT id FROM relations WHERE type_id = @type AND id != @id AND (
+           (from_id = @from AND to_id = @to) OR (@sym = 1 AND from_id = @to AND to_id = @from))`
+      )
+      .get({ type: rel.typeId, id, from: rel.fromId, to: rel.toId, sym: type.inverseLabel ? 0 : 1 })
+    if (dup) throw new Error('Cette relation existe déjà.')
+    const num = (v: number | null) => (typeof v === 'number' && !Number.isNaN(v) ? Math.round(v) : null)
+    this.db
+      .prepare(
+        `INSERT INTO relations (id, type_id, from_id, to_id, start_year, end_year, note, created_at)
+         VALUES (@id, @type, @from, @to, @start, @end, @note, @now)
+         ON CONFLICT(id) DO UPDATE SET type_id = excluded.type_id, from_id = excluded.from_id, to_id = excluded.to_id,
+           start_year = excluded.start_year, end_year = excluded.end_year, note = excluded.note`
+      )
+      .run({ id, type: rel.typeId, from: rel.fromId, to: rel.toId, start: num(rel.start), end: num(rel.end), note: rel.note ?? '', now: now() })
+    this.touch()
+    return this.listRelations().find((r) => r.id === id)!
+  }
+
+  removeRelation(id: string): void {
+    this.db.prepare('DELETE FROM relations WHERE id = ?').run(id)
+    this.touch()
   }
 
   // ───────────── Tags ─────────────

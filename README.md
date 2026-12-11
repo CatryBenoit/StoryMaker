@@ -27,7 +27,8 @@ npm run typecheck
 | `src/main/projects.ts` | Liste des projets, duplication, corbeille, archive `.storymaker` |
 | `src/main/schema.ts` | Schéma de la base et migrations (`PRAGMA user_version`) |
 | `src/preload/` | Pont sécurisé entre l'interface et le processus principal |
-| `src/renderer/` | Interface React (éditeur TipTap avec mentions `@`) |
+| `src/renderer/` | Interface React (éditeur TipTap avec mentions `@`, graphe Cytoscape, arbre dagre) |
+| `src/renderer/src/familyLayout.ts` | Construction et disposition de l'arbre généalogique |
 | `src/shared/types.ts` | Types partagés et liste des appels disponibles |
 | `tests/` | Tests exécutés avec le Node d'Electron |
 

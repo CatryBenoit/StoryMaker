@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { FieldDef } from '@shared/types'
+import type { FieldDef, Step } from '@shared/types'
 import { api, assetUrl, errorMessage } from '../api'
 import { ui } from './Dialogs'
 import { EntityChip, EntityPicker } from './EntityPicker'
@@ -38,7 +38,7 @@ export function FieldsForm({
           {section && <legend>{section}</legend>}
           <div className="field-grid">
             {list.map((d) => (
-              <div key={d.key} className={`field ${d.kind === 'longtext' || d.kind === 'links' ? 'wide' : ''}`}>
+              <div key={d.key} className={`field ${d.kind === 'longtext' || d.kind === 'links' || d.kind === 'steps' ? 'wide' : ''}`}>
                 <span className="field-label">{d.label}</span>
                 <FieldInput entityId={entityId} def={d} value={values[d.key]} onChange={(v) => onChange(d.key, v)} />
               </div>
@@ -123,6 +123,8 @@ function FieldInput({
         </div>
       )
     }
+    case 'steps':
+      return <StepsInput steps={Array.isArray(value) ? (value as Step[]) : []} onChange={onChange} />
     case 'image': {
       const img = value && typeof value === 'object' && 'file' in value ? (value as ImageValue) : null
       const pick = async () => {
@@ -153,4 +155,55 @@ function FieldInput({
       )
     }
   }
+}
+
+/** Liste ordonnée d'étapes (ex. étapes clés de l'arc d'un personnage), affichée comme une frise verticale. */
+function StepsInput({ steps, onChange }: { steps: Step[]; onChange: (s: Step[]) => void }) {
+  const update = (i: number, patch: Partial<Step>) => onChange(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir
+    if (j < 0 || j >= steps.length) return
+    const list = [...steps]
+    ;[list[i], list[j]] = [list[j], list[i]]
+    onChange(list)
+  }
+  return (
+    <div className="steps">
+      {steps.map((s, i) => (
+        <div key={s.id} className="step">
+          <div className="step-marker">
+            <span className="step-dot">{i + 1}</span>
+          </div>
+          <div className="step-body">
+            <div className="row gap">
+              <input className="input small grow step-title" placeholder="Ce qui se passe" value={s.title} onChange={(e) => update(i, { title: e.target.value })} />
+              <input className="input small step-when" placeholder="Quand ?" value={s.when} onChange={(e) => update(i, { when: e.target.value })} />
+              <button className="tool" title="Monter" disabled={i === 0} onClick={() => move(i, -1)}>
+                ▲
+              </button>
+              <button className="tool" title="Descendre" disabled={i === steps.length - 1} onClick={() => move(i, 1)}>
+                ▼
+              </button>
+              <button className="chip-x" title="Supprimer l'étape" onClick={() => onChange(steps.filter((_, j) => j !== i))}>
+                ×
+              </button>
+            </div>
+            <textarea
+              className="input step-note"
+              rows={Math.max(1, s.note.split('\n').length)}
+              placeholder="Détails, conséquences…"
+              value={s.note}
+              onChange={(e) => update(i, { note: e.target.value })}
+            />
+          </div>
+        </div>
+      ))}
+      <button
+        className="btn small"
+        onClick={() => onChange([...steps, { id: crypto.randomUUID(), title: '', when: '', note: '' }])}
+      >
+        + Ajouter une étape
+      </button>
+    </div>
+  )
 }

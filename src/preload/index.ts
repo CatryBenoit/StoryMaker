@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 // Pont minimal : l'interface ne peut appeler que les méthodes « groupe:méthode »
 // enregistrées par le processus principal.
-const GROUPS = ['projects', 'types', 'entities', 'tags', 'search', 'assets'] as const
+const GROUPS = ['projects', 'types', 'entities', 'relations', 'tags', 'search', 'assets'] as const
 
 contextBridge.exposeInMainWorld('storyBridge', {
   invoke: (group: string, method: string, args: unknown[]) => {

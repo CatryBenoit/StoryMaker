@@ -7,6 +7,8 @@ import { matchEntities, typeLook, useWorkspace, ws, type ListFilter, type Worksp
 import { AdvancedSearch } from './AdvancedSearch'
 import { ui } from './Dialogs'
 import { EntityEditor } from './EntityEditor'
+import { FamilyTree } from './FamilyTree'
+import { RelationGraph } from './RelationGraph'
 import { SearchPalette } from './SearchPalette'
 import { TagManager } from './TagManager'
 import { TypeManager } from './TypeManager'
@@ -37,11 +39,13 @@ export function Workspace() {
   return (
     <div className="workspace">
       <Sidebar state={state} onSearch={() => setPaletteOpen(true)} onManageTags={() => setTagManagerOpen(true)} />
-      {state.view.kind !== 'types' && state.view.kind !== 'search' && <EntityList state={state} />}
+      {(state.view.kind === 'entity' || state.view.kind === 'none') && <EntityList state={state} />}
       <main className="main">
         {state.view.kind === 'entity' && <EntityEditor key={state.view.id} id={state.view.id} />}
         {state.view.kind === 'types' && <TypeManager initialTypeId={state.view.typeId} />}
         {state.view.kind === 'search' && <AdvancedSearch key={state.view.savedId ?? 'new'} savedId={state.view.savedId} />}
+        {state.view.kind === 'graph' && <RelationGraph key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
+        {state.view.kind === 'family' && <FamilyTree key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
         {state.view.kind === 'none' && <Welcome state={state} />}
       </main>
       {paletteOpen && <SearchPalette onClose={() => setPaletteOpen(false)} />}
@@ -57,11 +61,11 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
     return c
   }, [state.entities])
 
-  const isActive = (f: ListFilter) =>
-    state.view.kind !== 'types' && state.view.kind !== 'search' && JSON.stringify(state.filter) === JSON.stringify(f)
+  const listVisible = state.view.kind === 'entity' || state.view.kind === 'none'
+  const isActive = (f: ListFilter) => listVisible && JSON.stringify(state.filter) === JSON.stringify(f)
   const pick = (f: ListFilter) => {
     ws.setFilter(f)
-    if (state.view.kind === 'types' || state.view.kind === 'search') ws.show({ kind: 'none' })
+    if (!listVisible) ws.show({ kind: 'none' })
   }
 
   return (
@@ -139,6 +143,16 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
           ))}
         </div>
       )}
+
+      <div className="nav-section">
+        <div className="nav-title">Vues</div>
+        <button className={`nav-item ${state.view.kind === 'graph' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'graph' })}>
+          <span className="nav-icon">🕸️</span> Graphe des relations
+        </button>
+        <button className={`nav-item ${state.view.kind === 'family' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'family' })}>
+          <span className="nav-icon">🌳</span> Arbre généalogique
+        </button>
+      </div>
 
       <div className="sidebar-footer">
         <button className={`nav-item ${state.view.kind === 'search' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'search' })}>
@@ -311,7 +325,7 @@ function Welcome({ state }: { state: WorkspaceState }) {
       )}
       <p className="muted small tips">
         Astuces : <kbd>Ctrl K</kbd> pour chercher, <kbd>Ctrl N</kbd> pour créer une fiche, tape <kbd>@</kbd> dans un texte pour lier une
-        fiche, <kbd>Alt ←</kbd> pour revenir en arrière.
+        fiche, <kbd>Alt ←</kbd> pour revenir en arrière. Ajoute des relations depuis une fiche pour voir le graphe et l'arbre généalogique.
       </p>
     </div>
   )

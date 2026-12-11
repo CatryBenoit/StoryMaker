@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { EntityType, FieldDef, FieldKind } from '@shared/types'
+import type { EntityType, FamilyRole, FieldDef, FieldKind, RelationType } from '@shared/types'
 import { api, errorMessage } from '../api'
 import { useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
@@ -13,7 +13,8 @@ const KINDS: Record<FieldKind, string> = {
   checkbox: 'Case à cocher',
   link: 'Lien vers une fiche',
   links: 'Liens vers plusieurs fiches',
-  image: 'Image'
+  image: 'Image',
+  steps: "Liste d'étapes"
 }
 
 const ICONS = ['📄', '👤', '🏰', '⚔️', '🗝️', '🐉', '✨', '📜', '📅', '🚀', '🌋', '🧪', '🪄', '⚙️', '🏛️', '🌿', '💎', '🛡️', '🗺️', '🎭']
@@ -123,9 +124,35 @@ export function TypeManager({ initialTypeId }: { initialTypeId?: string }) {
         <button className="btn small" onClick={create}>
           + Nouveau type
         </button>
+
+        <h2 className="type-list-title">Types de relations</h2>
+        {state.relationTypes.map((t) => (
+          <button key={t.id} className={`nav-item ${selected === `rel:${t.id}` ? 'active' : ''}`} onClick={() => select(`rel:${t.id}`)}>
+            <span className="relation-swatch" style={{ background: t.color }} />
+            <span className="nav-label">{t.label}</span>
+          </button>
+        ))}
+        <button
+          className="btn small"
+          onClick={async () => {
+            const label = await ui.prompt('Nouveau type de relation', '', 'Ex. : Doit une dette à, Suzerain de…')
+            if (!label) return
+            try {
+              const t = await api.relations.saveType({ id: '', label, inverseLabel: null, color: '#b8a1d9', family: null, builtin: false, sort: 0 })
+              await ws.reloadRelationTypes()
+              select(`rel:${t.id}`)
+            } catch (err) {
+              ui.toast(errorMessage(err), 'error')
+            }
+          }}
+        >
+          + Nouvelle relation
+        </button>
       </div>
 
-      {draft ? (
+      {selected?.startsWith('rel:') ? (
+        <RelationTypeEditor key={selected} id={selected.slice(4)} onRemoved={() => setSelected(null)} />
+      ) : draft ? (
         <div className="type-editor">
           <div className="row space">
             <h1>
@@ -233,6 +260,103 @@ export function TypeManager({ initialTypeId }: { initialTypeId?: string }) {
       ) : (
         <div className="empty-state">Choisis un type à gauche, ou crée-en un nouveau.</div>
       )}
+    </div>
+  )
+}
+
+const FAMILY_ROLES: { value: FamilyRole | ''; label: string }[] = [
+  { value: '', label: 'Aucun' },
+  { value: 'parent', label: 'Parent → enfant' },
+  { value: 'spouse', label: 'Couple' },
+  { value: 'sibling', label: 'Fratrie' }
+]
+
+/** Modification d'un type de relation (enregistrée à chaque changement). */
+function RelationTypeEditor({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+  const state = useWorkspace()
+  const type = state.relationTypeById.get(id)
+  const [label, setLabel] = useState(type?.label ?? '')
+  const [inverse, setInverse] = useState(type?.inverseLabel ?? '')
+  if (!type) return <div className="empty-state">Type de relation introuvable.</div>
+
+  const save = async (patch: Partial<RelationType>) => {
+    try {
+      await api.relations.saveType({ ...type, ...patch })
+      await ws.reloadRelationTypes()
+    } catch (err) {
+      ui.toast(errorMessage(err), 'error')
+    }
+  }
+
+  const remove = async () => {
+    const count = (await api.relations.list()).filter((r) => r.typeId === id).length
+    const ok = await ui.confirm(
+      `Supprimer « ${type.label} » ?`,
+      count ? `${count} relation(s) de ce type seront supprimées définitivement.` : undefined,
+      'Supprimer',
+      true
+    )
+    if (!ok) return
+    try {
+      await api.relations.removeType(id)
+      await ws.reloadRelationTypes()
+      onRemoved()
+    } catch (err) {
+      ui.toast(errorMessage(err), 'error')
+    }
+  }
+
+  return (
+    <div className="type-editor">
+      <div className="row space">
+        <h1>
+          <span className="relation-swatch big" style={{ background: type.color }} /> {type.label}
+        </h1>
+        {!type.builtin && (
+          <button className="btn danger ghost" onClick={remove}>
+            Supprimer le type
+          </button>
+        )}
+      </div>
+      <p className="muted small">Les modifications sont enregistrées automatiquement.</p>
+      <div className="relation-type-form">
+        <label className="field">
+          <span className="field-label">Libellé depuis la fiche source</span>
+          <input className="input" value={label} placeholder="Ex. : Mentor de" onChange={(e) => setLabel(e.target.value)} onBlur={() => label.trim() && label !== type.label && save({ label })} />
+        </label>
+        <label className="field">
+          <span className="field-label">Libellé depuis l'autre fiche (vide = relation symétrique)</span>
+          <input
+            className="input"
+            value={inverse}
+            placeholder="Ex. : Élève de"
+            onChange={(e) => setInverse(e.target.value)}
+            onBlur={() => inverse !== (type.inverseLabel ?? '') && save({ inverseLabel: inverse.trim() || null })}
+          />
+        </label>
+        <div className="row gap wrap">
+          <label className="field">
+            <span className="field-label">Couleur dans le graphe</span>
+            <input type="color" value={type.color} onChange={(e) => save({ color: e.target.value })} />
+          </label>
+          <label className="field">
+            <span className="field-label">Rôle dans l'arbre généalogique</span>
+            <select
+              className="input small"
+              value={type.family ?? ''}
+              disabled={type.builtin}
+              onChange={(e) => save({ family: (e.target.value || null) as FamilyRole | null })}
+            >
+              {FAMILY_ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {type.builtin && <p className="muted small">Type fourni : le libellé et la couleur sont modifiables, pas le rôle familial.</p>}
+      </div>
     </div>
   )
 }

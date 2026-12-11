@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { join, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AssetKind, EntityPatch, EntityType, ImportMode, SavedSearch, SearchQuery, Tag } from '@shared/types'
+import type { AssetKind, EntityPatch, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag } from '@shared/types'
 import { ARCHIVE_EXTENSION, ProjectManager } from './projects'
 import { IMAGE_EXTENSIONS } from './store'
 
@@ -96,7 +96,17 @@ function registerIpc(): void {
     update: (id: string, patch: EntityPatch) => store().updateEntity(id, patch),
     remove: (id: string) => store().removeEntity(id),
     backlinks: (id: string) => store().backlinks(id),
-    setTags: (id: string, tagIds: string[]) => store().setEntityTags(id, tagIds)
+    setTags: (id: string, tagIds: string[]) => store().setEntityTags(id, tagIds),
+    lifespans: () => store().lifespans()
+  })
+
+  expose('relations', {
+    listTypes: () => store().listRelationTypes(),
+    saveType: (t: RelationType) => store().saveRelationType(t),
+    removeType: (id: string) => store().removeRelationType(id),
+    list: (entityId?: string) => store().listRelations(entityId),
+    save: (r: Relation) => store().saveRelation(r),
+    remove: (id: string) => store().removeRelation(id)
   })
 
   expose('tags', {

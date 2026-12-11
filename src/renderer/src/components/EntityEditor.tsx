@@ -5,6 +5,7 @@ import { typeLook, useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
 import { FieldsForm } from './FieldsForm'
 import { Gallery } from './Gallery'
+import { RelationsPanel } from './RelationsPanel'
 import { RichEditor } from './RichEditor'
 import { TagInput } from './TagInput'
 
@@ -196,6 +197,10 @@ export function EntityEditor({ id }: { id: string }) {
             />
           </section>
         )}
+
+        <section className="editor-section">
+          <RelationsPanel entityId={id} isCharacter={entity.typeId === 'character'} />
+        </section>
 
         <section className="editor-section">
           <h3 className="section-title">Notes</h3>

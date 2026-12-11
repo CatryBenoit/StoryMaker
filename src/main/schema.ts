@@ -1,10 +1,11 @@
 import type Database from 'better-sqlite3'
-import { BUILTIN_TYPES } from './builtinTypes'
+import type { FieldDef } from '@shared/types'
+import { ARC_STEPS_FIELD, BUILTIN_RELATION_TYPES, BUILTIN_TYPES } from './builtinTypes'
 
 /** Version du schéma de la base. À incrémenter avec une nouvelle migration. */
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
-const MIGRATIONS: Record<number, string> = {
+const MIGRATIONS: Record<number, string | ((db: Database.Database) => void)> = {
   1: `
     CREATE TABLE meta (
       key   TEXT PRIMARY KEY,
@@ -79,7 +80,44 @@ const MIGRATIONS: Record<number, string> = {
       entity_id UNINDEXED, name, aliases, body,
       tokenize = 'unicode61 remove_diacritics 2'
     );
-  `
+  `,
+
+  // Phase 2 : relations entre fiches et étapes clés de l'arc des personnages.
+  2: (db) => {
+    db.exec(`
+      CREATE TABLE relation_types (
+        id            TEXT PRIMARY KEY,
+        label         TEXT NOT NULL,
+        inverse_label TEXT,
+        color         TEXT NOT NULL DEFAULT '#888888',
+        family        TEXT,
+        builtin       INTEGER NOT NULL DEFAULT 0,
+        sort          INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE relations (
+        id         TEXT PRIMARY KEY,
+        type_id    TEXT NOT NULL REFERENCES relation_types(id) ON DELETE CASCADE,
+        from_id    TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+        to_id      TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+        start_year INTEGER,
+        end_year   INTEGER,
+        note       TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX relations_from ON relations(from_id);
+      CREATE INDEX relations_to ON relations(to_id);
+    `)
+    // Projet existant : on ajoute le champ « Étapes clés » au type Personnage.
+    const row = db.prepare("SELECT fields FROM entity_types WHERE id = 'character'").get() as { fields: string } | undefined
+    if (row) {
+      const fields = JSON.parse(row.fields) as FieldDef[]
+      if (!fields.some((f) => f.key === ARC_STEPS_FIELD.key)) {
+        fields.push(ARC_STEPS_FIELD)
+        db.prepare("UPDATE entity_types SET fields = ? WHERE id = 'character'").run(JSON.stringify(fields))
+      }
+    }
+  }
 }
 
 /** Met la base au dernier schéma et ajoute les types fournis manquants. */
@@ -92,7 +130,9 @@ export function migrate(db: Database.Database): void {
   }
   for (let v = current + 1; v <= SCHEMA_VERSION; v++) {
     db.transaction(() => {
-      db.exec(MIGRATIONS[v])
+      const m = MIGRATIONS[v]
+      if (typeof m === 'string') db.exec(m)
+      else m(db)
       db.pragma(`user_version = ${v}`)
     })()
   }
@@ -104,4 +144,10 @@ export function migrate(db: Database.Database): void {
   for (const t of BUILTIN_TYPES) {
     insertType.run({ ...t, fields: JSON.stringify(t.fields) })
   }
+
+  const insertRel = db.prepare(
+    `INSERT OR IGNORE INTO relation_types (id, label, inverse_label, color, family, builtin, sort)
+     VALUES (@id, @label, @inverseLabel, @color, @family, 1, @sort)`
+  )
+  for (const r of BUILTIN_RELATION_TYPES) insertRel.run(r)
 }

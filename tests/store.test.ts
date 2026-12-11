@@ -78,6 +78,10 @@ test('champs liens = rétroliens, filtres par champ, type et tag', () => {
   assert.deepEqual(s.search({ typeIds: ['character'], fieldFilters: [{ key: 'faction', op: 'eq', value: f.id }], aliveAt: 300 }).map((r) => r.entity.name), ['Aldric'])
   assert.deepEqual(s.search({ aliveAt: 320 }).map((r) => r.entity.name), ['Aldric', 'Brune'])
   assert.deepEqual(s.search({ aliveAt: 400 }).map((r) => r.entity.name), ['Aldric'])
+  assert.deepEqual(
+    s.lifespans().sort((x, y) => (x.birth ?? 0) - (y.birth ?? 0)).map((l) => [l.birth, l.death]),
+    [[250, null], [310, 360]]
+  )
 
   const tag = s.saveTag({ id: '', name: 'Héros', color: '#f00' })
   s.setEntityTags(b.id, [tag.id])
@@ -163,4 +167,64 @@ test('duplication du projet', () => {
   const dup = pm.duplicate(info.id)
   assert.equal(dup.entityCount, 1)
   assert.match(dup.name, /copie/)
+})
+
+test('relations : types fournis, sens, doublons, suppression en cascade', () => {
+  const { s } = setup()
+  const types = s.listRelationTypes()
+  assert.equal(types.length, 8)
+  assert.equal(types.find((t) => t.id === 'parent')!.inverseLabel, 'Enfant de')
+  const a = s.createEntity('character', 'Aldric')
+  const b = s.createEntity('character', 'Brune')
+  const c = s.createEntity('character', 'Cael')
+  s.saveRelation({ id: '', typeId: 'parent', fromId: a.id, toId: c.id, start: null, end: null, note: '' })
+  s.saveRelation({ id: '', typeId: 'spouse', fromId: a.id, toId: b.id, start: 240, end: null, note: 'Mariage politique' })
+  // symétrique : le doublon dans l'autre sens est refusé
+  assert.throws(() => s.saveRelation({ id: '', typeId: 'spouse', fromId: b.id, toId: a.id, start: null, end: null, note: '' }), /existe déjà/)
+  // orientée : l'autre sens est une autre relation
+  s.saveRelation({ id: '', typeId: 'parent', fromId: c.id, toId: a.id, start: null, end: null, note: '' })
+  assert.throws(() => s.saveRelation({ id: '', typeId: 'ally', fromId: a.id, toId: a.id, start: null, end: null, note: '' }), /elle-même/)
+  assert.equal(s.listRelations(a.id).length, 3)
+  assert.equal(s.listRelations(b.id)[0].start, 240)
+
+  // type personnalisé, puis suppression : ses relations disparaissent
+  const debt = s.saveRelationType({ id: '', label: 'Doit une dette à', inverseLabel: 'Créancier de', color: '#123456', family: null, builtin: false, sort: 0 })
+  s.saveRelation({ id: '', typeId: debt.id, fromId: b.id, toId: c.id, start: null, end: null, note: '' })
+  assert.equal(s.listRelations().length, 4)
+  s.removeRelationType(debt.id)
+  assert.equal(s.listRelations().length, 3)
+  assert.throws(() => s.removeRelationType('parent'))
+  // le rôle familial d'un type fourni ne peut pas être changé
+  const p = s.saveRelationType({ ...types[0], label: 'Père/Mère de', family: null })
+  assert.equal(p.family, 'parent')
+  assert.equal(p.label, 'Père/Mère de')
+
+  // supprimer une fiche supprime ses relations
+  s.removeEntity(a.id)
+  assert.equal(s.listRelations().length, 0)
+})
+
+test('migration : un projet au schéma 1 passe au schéma 2', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sm-mig-'))
+  const pm = new ProjectManager(root)
+  const info = pm.create('Ancien', '')
+  // On simule une base créée par la version 1 : on retire ce que la v2 a ajouté.
+  pm.open(info.id)
+  const db = pm.store.db
+  db.exec('DROP TABLE relations; DROP TABLE relation_types;')
+  const row = db.prepare("SELECT fields FROM entity_types WHERE id = 'character'").get() as { fields: string }
+  db.prepare("UPDATE entity_types SET fields = ? WHERE id = 'character'").run(JSON.stringify(JSON.parse(row.fields).filter((f: { key: string }) => f.key !== 'arcSteps')))
+  db.pragma('user_version = 1')
+  pm.close()
+  pm.open(info.id)
+  assert.equal(pm.store.db.pragma('user_version', { simple: true }), 2)
+  assert.equal(pm.store.listRelationTypes().length, 8)
+  assert.ok(pm.store.getType('character')!.fields.some((f) => f.key === 'arcSteps'))
+})
+
+test('étapes clés indexées pour la recherche', () => {
+  const { s } = setup()
+  const a = s.createEntity('character', 'Aldric')
+  s.updateEntity(a.id, { fields: { arcSteps: [{ id: '1', title: 'Trahison du frère', when: 'Tome 1', note: '' }] } })
+  assert.deepEqual(s.search({ text: 'trahison' }).map((r) => r.entity.name), ['Aldric'])
 })

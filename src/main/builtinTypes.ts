@@ -1,4 +1,4 @@
-import type { EntityType } from '@shared/types'
+import type { EntityType, FieldDef, RelationType } from '@shared/types'
 
 // Types de fiches fournis par défaut. Leurs identifiants sont fixes pour que
 // les champs « lien » puissent les viser, y compris dans un projet importé.
@@ -25,7 +25,8 @@ export const BUILTIN_TYPES: EntityType[] = [
       { key: 'arcEnd', label: 'État à la fin', kind: 'longtext', section: 'Arc' },
       { key: 'goals', label: 'Objectifs', kind: 'longtext', section: 'Arc' },
       { key: 'fears', label: 'Peurs', kind: 'longtext', section: 'Arc' },
-      { key: 'secrets', label: 'Secrets', kind: 'longtext', section: 'Arc' }
+      { key: 'secrets', label: 'Secrets', kind: 'longtext', section: 'Arc' },
+      { key: 'arcSteps', label: 'Étapes clés', kind: 'steps', section: 'Arc' }
     ]
   },
   {
@@ -135,4 +136,19 @@ export const BUILTIN_TYPES: EntityType[] = [
       { key: 'consequences', label: 'Conséquences', kind: 'longtext' }
     ]
   }
+]
+
+/** Champ ajouté au type Personnage en version 2 du schéma. */
+export const ARC_STEPS_FIELD: FieldDef = { key: 'arcSteps', label: 'Étapes clés', kind: 'steps', section: 'Arc' }
+
+/** Types de relations fournis par défaut (modifiables, sauf leur rôle familial). */
+export const BUILTIN_RELATION_TYPES: RelationType[] = [
+  { id: 'parent', label: 'Parent de', inverseLabel: 'Enfant de', color: '#e9c46a', family: 'parent', builtin: true, sort: 0 },
+  { id: 'spouse', label: 'Conjoint de', inverseLabel: null, color: '#f4a261', family: 'spouse', builtin: true, sort: 1 },
+  { id: 'sibling', label: 'Frère / sœur de', inverseLabel: null, color: '#a3b18a', family: 'sibling', builtin: true, sort: 2 },
+  { id: 'ally', label: 'Allié de', inverseLabel: null, color: '#46a758', family: null, builtin: true, sort: 3 },
+  { id: 'enemy', label: 'Ennemi de', inverseLabel: null, color: '#e5484d', family: null, builtin: true, sort: 4 },
+  { id: 'love', label: 'Amoureux de', inverseLabel: 'Aimé(e) par', color: '#e86fa6', family: null, builtin: true, sort: 5 },
+  { id: 'rival', label: 'Rival de', inverseLabel: null, color: '#f08c3a', family: null, builtin: true, sort: 6 },
+  { id: 'mentor', label: 'Mentor de', inverseLabel: 'Élève de', color: '#6d9dc5', family: null, builtin: true, sort: 7 }
 ]

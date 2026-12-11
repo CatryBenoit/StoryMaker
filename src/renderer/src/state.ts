@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { EntitySummary, EntityType, ProjectInfo, SavedSearch, Tag } from '@shared/types'
+import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, Tag } from '@shared/types'
 import { api } from './api'
 
 export type ListFilter =
@@ -14,6 +14,8 @@ export type MainView =
   | { kind: 'entity'; id: string }
   | { kind: 'types'; typeId?: string }
   | { kind: 'search'; savedId?: string }
+  | { kind: 'graph'; focusId?: string }
+  | { kind: 'family'; focusId?: string }
 
 export interface WorkspaceState {
   project: ProjectInfo | null
@@ -23,6 +25,10 @@ export interface WorkspaceState {
   entityById: Map<string, EntitySummary>
   tags: Tag[]
   saved: SavedSearch[]
+  relationTypes: RelationType[]
+  relationTypeById: Map<string, RelationType>
+  /** Incrémenté à chaque modification de relation (pour recharger les vues). */
+  relationsVersion: number
   filter: ListFilter
   view: MainView
   history: MainView[]
@@ -36,6 +42,9 @@ const empty: WorkspaceState = {
   entityById: new Map(),
   tags: [],
   saved: [],
+  relationTypes: [],
+  relationTypeById: new Map(),
+  relationsVersion: 0,
   filter: { kind: 'all' },
   view: { kind: 'none' },
   history: []
@@ -59,19 +68,21 @@ class WorkspaceStore {
   private set(patch: Partial<WorkspaceState>): void {
     const next = { ...this.state, ...patch }
     if (patch.types) next.typeById = new Map(patch.types.map((t) => [t.id, t]))
+    if (patch.relationTypes) next.relationTypeById = new Map(patch.relationTypes.map((t) => [t.id, t]))
     if (patch.entities) next.entityById = new Map(patch.entities.map((e) => [e.id, e]))
     this.state = next
     this.listeners.forEach((l) => l())
   }
 
   async load(project: ProjectInfo): Promise<void> {
-    const [types, entities, tags, saved] = await Promise.all([
+    const [types, entities, tags, saved, relationTypes] = await Promise.all([
       api.types.list(),
       api.entities.list(),
       api.tags.list(),
-      api.search.listSaved()
+      api.search.listSaved(),
+      api.relations.listTypes()
     ])
-    this.set({ ...empty, project, types, entities, tags, saved })
+    this.set({ ...empty, project, types, entities, tags, saved, relationTypes })
   }
 
   reset(): void {
@@ -80,6 +91,14 @@ class WorkspaceStore {
 
   async reloadTypes(): Promise<void> {
     this.set({ types: await api.types.list() })
+  }
+
+  async reloadRelationTypes(): Promise<void> {
+    this.set({ relationTypes: await api.relations.listTypes(), relationsVersion: this.state.relationsVersion + 1 })
+  }
+
+  relationsChanged(): void {
+    this.set({ relationsVersion: this.state.relationsVersion + 1 })
   }
 
   async reloadTags(): Promise<void> {
@@ -200,4 +219,19 @@ export function matchEntities(entities: EntitySummary[], query: string, limit = 
   if (!q) out.sort((a, b) => b.entity.updatedAt - a.entity.updatedAt)
   else out.sort((a, b) => b.score - a.score || a.entity.name.localeCompare(b.entity.name, 'fr'))
   return out.slice(0, limit)
+}
+
+/** Libellé d'une relation vue depuis la fiche `selfId`, et la fiche à l'autre bout. */
+export function relationFromSide(r: Relation, type: RelationType | undefined, selfId: string): { label: string; otherId: string } {
+  const outgoing = r.fromId === selfId
+  const label = !type ? 'Relation' : outgoing || !type.inverseLabel ? type.label : type.inverseLabel
+  return { label, otherId: outgoing ? r.toId : r.fromId }
+}
+
+/** « 250 → 300 », « depuis 250 », « jusqu'à 300 » ou chaîne vide. */
+export function formatPeriod(start: number | null, end: number | null): string {
+  if (start != null && end != null) return start === end ? `en ${start}` : `${start} → ${end}`
+  if (start != null) return `depuis ${start}`
+  if (end != null) return `jusqu'en ${end}`
+  return ''
 }
