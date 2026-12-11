@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, Tag } from '@shared/types'
+import type { EntitySummary, EntityType, ProjectInfo, Relation, RelationType, SavedSearch, Tag, Track } from '@shared/types'
+import { DEFAULT_CALENDAR, type Calendar, type WorldDate } from '@shared/calendar'
 import { api } from './api'
 
 export type ListFilter =
@@ -16,6 +17,9 @@ export type MainView =
   | { kind: 'search'; savedId?: string }
   | { kind: 'graph'; focusId?: string }
   | { kind: 'family'; focusId?: string }
+  | { kind: 'timeline'; focusId?: string }
+  | { kind: 'calendar' }
+  | { kind: 'issues' }
 
 export interface WorkspaceState {
   project: ProjectInfo | null
@@ -29,6 +33,10 @@ export interface WorkspaceState {
   relationTypeById: Map<string, RelationType>
   /** Incrémenté à chaque modification de relation (pour recharger les vues). */
   relationsVersion: number
+  calendar: Calendar
+  tracks: Track[]
+  /** Date choisie sur la frise : les fiches affichent leur état à cette date. */
+  currentDate: WorldDate | null
   filter: ListFilter
   view: MainView
   history: MainView[]
@@ -45,6 +53,9 @@ const empty: WorkspaceState = {
   relationTypes: [],
   relationTypeById: new Map(),
   relationsVersion: 0,
+  calendar: DEFAULT_CALENDAR,
+  tracks: [],
+  currentDate: null,
   filter: { kind: 'all' },
   view: { kind: 'none' },
   history: []
@@ -75,14 +86,16 @@ class WorkspaceStore {
   }
 
   async load(project: ProjectInfo): Promise<void> {
-    const [types, entities, tags, saved, relationTypes] = await Promise.all([
+    const [types, entities, tags, saved, relationTypes, calendar, tracks] = await Promise.all([
       api.types.list(),
       api.entities.list(),
       api.tags.list(),
       api.search.listSaved(),
-      api.relations.listTypes()
+      api.relations.listTypes(),
+      api.calendar.get(),
+      api.timeline.tracks()
     ])
-    this.set({ ...empty, project, types, entities, tags, saved, relationTypes })
+    this.set({ ...empty, project, types, entities, tags, saved, relationTypes, calendar, tracks })
   }
 
   reset(): void {
@@ -95,6 +108,18 @@ class WorkspaceStore {
 
   async reloadRelationTypes(): Promise<void> {
     this.set({ relationTypes: await api.relations.listTypes(), relationsVersion: this.state.relationsVersion + 1 })
+  }
+
+  setCalendar(calendar: Calendar): void {
+    this.set({ calendar })
+  }
+
+  async reloadTracks(): Promise<void> {
+    this.set({ tracks: await api.timeline.tracks() })
+  }
+
+  setCurrentDate(currentDate: WorldDate | null): void {
+    this.set({ currentDate })
   }
 
   relationsChanged(): void {

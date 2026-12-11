@@ -4,6 +4,7 @@ import { FREE_TYPE } from '@shared/types'
 import { api, errorMessage } from '../api'
 import { typeLook, useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
+import { DateInput } from './DateInput'
 import { EntityChip, EntityPicker } from './EntityPicker'
 import { Snippet } from './SearchPalette'
 
@@ -147,18 +148,22 @@ export function AdvancedSearch({ savedId }: { savedId?: string }) {
         )}
 
         <div className="field">
-          <span className="field-label">Vivant en l'année</span>
-          <div className="row gap">
-            <input
-              className="input small"
-              type="number"
-              style={{ width: 120 }}
-              placeholder="ex. 300"
-              value={query.aliveAt ?? ''}
-              onChange={(e) => set({ aliveAt: e.target.value === '' ? undefined : Number(e.target.value) })}
+          <span className="field-label">À la date</span>
+          <div className="row gap wrap">
+            <DateInput
+              value={query.at ?? (query.aliveAt != null ? { y: query.aliveAt } : null)}
+              onChange={(d) => set({ at: d ?? undefined, aliveAt: undefined, aliveOnly: query.aliveOnly ?? query.aliveAt != null })}
             />
-            <span className="muted small">Utilise les champs « Naissance » et « Mort ». La chronologie complète viendra en phase 3.</span>
+            <label className="checkbox small">
+              <input
+                type="checkbox"
+                checked={!!(query.aliveOnly ?? query.aliveAt != null)}
+                onChange={(e) => set({ aliveOnly: e.target.checked, at: query.at ?? (query.aliveAt != null ? { y: query.aliveAt } : undefined), aliveAt: undefined })}
+              />{' '}
+              seulement les vivants à cette date
+            </label>
           </div>
+          <span className="muted small">Les champs qui évoluent dans le temps (faction, statut…) sont évalués à cette date.</span>
         </div>
 
         <div className="field">
@@ -249,7 +254,10 @@ function FilterValue({ def, value, onChange }: { def: FieldDef | undefined; valu
       </select>
     )
   }
-  if (def?.kind === 'number' || def?.kind === 'date') {
+  if (def?.kind === 'date') {
+    return <DateInput compact value={value} onChange={(d) => onChange(d ?? undefined)} />
+  }
+  if (def?.kind === 'number') {
     return <input className="input small" type="number" value={typeof value === 'number' ? value : ''} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />
   }
   return <input className="input small" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />

@@ -3,6 +3,7 @@ import type { EntityType, FamilyRole, FieldDef, FieldKind, RelationType } from '
 import { api, errorMessage } from '../api'
 import { useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
+import { TEMPORAL_KINDS } from './FieldsForm'
 
 const KINDS: Record<FieldKind, string> = {
   text: 'Texte court',
@@ -14,7 +15,8 @@ const KINDS: Record<FieldKind, string> = {
   link: 'Lien vers une fiche',
   links: 'Liens vers plusieurs fiches',
   image: 'Image',
-  steps: "Liste d'étapes"
+  steps: "Liste d'étapes",
+  track: 'Piste de la frise'
 }
 
 const ICONS = ['📄', '👤', '🏰', '⚔️', '🗝️', '🐉', '✨', '📜', '📅', '🚀', '🌋', '🧪', '🪄', '⚙️', '🏛️', '🌿', '💎', '🛡️', '🗺️', '🎭']
@@ -241,6 +243,11 @@ export function TypeManager({ initialTypeId }: { initialTypeId?: string }) {
                   </select>
                 )}
                 <input className="input small section-input" placeholder="Section" value={f.section ?? ''} onChange={(e) => editField(i, { section: e.target.value })} />
+                {TEMPORAL_KINDS.includes(f.kind) && (
+                  <label className="checkbox small" title="La valeur peut changer selon la date (ex. allégeance)">
+                    <input type="checkbox" checked={!!f.temporal} onChange={(e) => editField(i, { temporal: e.target.checked })} /> Évolue dans le temps
+                  </label>
+                )}
                 <button className="chip-x" title="Supprimer le champ" onClick={() => edit({ fields: draft.fields.filter((_, j) => j !== i) })}>
                   ×
                 </button>

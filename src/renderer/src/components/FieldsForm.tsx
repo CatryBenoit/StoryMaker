@@ -1,6 +1,9 @@
 import { useMemo } from 'react'
 import type { FieldDef, Step } from '@shared/types'
+import { formatDate, isTemporal, valueAt, type TemporalValue, type WorldDate } from '@shared/calendar'
 import { api, assetUrl, errorMessage } from '../api'
+import { useWorkspace } from '../state'
+import { DateInput } from './DateInput'
 import { ui } from './Dialogs'
 import { EntityChip, EntityPicker } from './EntityPicker'
 
@@ -40,7 +43,11 @@ export function FieldsForm({
             {list.map((d) => (
               <div key={d.key} className={`field ${d.kind === 'longtext' || d.kind === 'links' || d.kind === 'steps' ? 'wide' : ''}`}>
                 <span className="field-label">{d.label}</span>
-                <FieldInput entityId={entityId} def={d} value={values[d.key]} onChange={(v) => onChange(d.key, v)} />
+                {d.temporal && TEMPORAL_KINDS.includes(d.kind) ? (
+                  <TemporalInput entityId={entityId} def={d} value={values[d.key]} onChange={(v) => onChange(d.key, v)} />
+                ) : (
+                  <FieldInput entityId={entityId} def={d} value={values[d.key]} onChange={(v) => onChange(d.key, v)} />
+                )}
               </div>
             ))}
           </div>
@@ -74,16 +81,18 @@ function FieldInput({
         />
       )
     case 'number':
-    case 'date':
       return (
         <input
           className="input"
           type="number"
-          placeholder={def.kind === 'date' ? 'Année' : ''}
           value={typeof value === 'number' ? value : ''}
           onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
         />
       )
+    case 'date':
+      return <DateInput value={value} onChange={onChange} />
+    case 'track':
+      return <TrackSelect value={typeof value === 'string' ? value : ''} onChange={onChange} />
     case 'select':
       return (
         <select className="input" value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value || null)}>
@@ -204,6 +213,86 @@ function StepsInput({ steps, onChange }: { steps: Step[]; onChange: (s: Step[]) 
       >
         + Ajouter une étape
       </button>
+    </div>
+  )
+}
+
+/** Types de champs qui peuvent évoluer dans le temps. */
+export const TEMPORAL_KINDS: FieldDef['kind'][] = ['text', 'number', 'select', 'checkbox', 'link', 'links', 'date']
+
+function TrackSelect({ value, onChange }: { value: string; onChange: (v: unknown) => void }) {
+  const { tracks } = useWorkspace()
+  return (
+    <select className="input" value={value} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">Histoire du monde (par défaut)</option>
+      {tracks
+        .filter((t) => t.kind !== 'character' && t.id !== 'world')
+        .map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+    </select>
+  )
+}
+
+/** Résumé lisible d'une valeur (pour l'aperçu « à cette date »). */
+function ValuePreview({ def, value }: { def: FieldDef; value: unknown }) {
+  const { calendar } = useWorkspace()
+  if (value == null || value === '' || (Array.isArray(value) && !value.length)) return <span className="muted">—</span>
+  if (def.kind === 'link') return <EntityChip id={String(value)} />
+  if (def.kind === 'links') return <>{(value as string[]).map((id) => <EntityChip key={id} id={id} />)}</>
+  if (def.kind === 'checkbox') return <>{value ? 'Oui' : 'Non'}</>
+  if (def.kind === 'date') return <>{formatDate(value as WorldDate, calendar)}</>
+  return <>{String(value)}</>
+}
+
+/**
+ * Champ qui évolue dans le temps : une valeur de départ, puis des changements
+ * datés (« À partir de l'an 310 : Faction Y »).
+ */
+function TemporalInput({ entityId, def, value, onChange }: { entityId: string; def: FieldDef; value: unknown; onChange: (v: unknown) => void }) {
+  const { calendar, currentDate } = useWorkspace()
+  const tv: TemporalValue = isTemporal(value) ? value : { __temporal: true, initial: value ?? null, changes: [] }
+  // Sans changement daté, on garde une valeur simple.
+  const emit = (next: TemporalValue) => onChange(next.changes.length ? next : next.initial)
+  const setChange = (i: number, patch: Partial<TemporalValue['changes'][number]>) =>
+    emit({ ...tv, changes: tv.changes.map((c, j) => (j === i ? { ...c, ...patch } : c)) })
+
+  return (
+    <div className="temporal">
+      {tv.changes.length > 0 && <span className="temporal-when">Au départ</span>}
+      <FieldInput entityId={entityId} def={def} value={tv.initial} onChange={(v) => emit({ ...tv, initial: v })} />
+      {tv.changes.map((c, i) => (
+        <div key={c.id} className="temporal-change">
+          <div className="temporal-row">
+            <span className="temporal-when">À partir de</span>
+            <DateInput compact value={c.from} onChange={(d) => d && setChange(i, { from: d })} />
+            <button className="chip-x" title="Supprimer ce changement" onClick={() => emit({ ...tv, changes: tv.changes.filter((_, j) => j !== i) })}>
+              ×
+            </button>
+          </div>
+          <FieldInput entityId={entityId} def={def} value={c.value} onChange={(v) => setChange(i, { value: v })} />
+        </div>
+      ))}
+      <div className="row gap">
+        <button
+          className="link-btn small"
+          onClick={() =>
+            emit({
+              ...tv,
+              changes: [...tv.changes, { id: crypto.randomUUID(), from: currentDate ?? { y: 0 }, value: null }]
+            })
+          }
+        >
+          + changement daté
+        </button>
+        {currentDate && tv.changes.length > 0 && (
+          <span className="temporal-now">
+            {formatDate(currentDate, calendar)} : <ValuePreview def={def} value={valueAt(tv, currentDate, calendar)} />
+          </span>
+        )}
+      </div>
     </div>
   )
 }

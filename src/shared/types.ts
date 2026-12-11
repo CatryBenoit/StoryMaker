@@ -1,5 +1,7 @@
 // Types partagés entre le processus principal (Node) et l'interface (React).
 
+import type { Calendar, WorldDate } from './calendar'
+
 /** Document TipTap / ProseMirror sérialisé en JSON. */
 export interface RichNode {
   type: string
@@ -20,6 +22,7 @@ export type FieldKind =
   | 'links'
   | 'image'
   | 'steps'
+  | 'track'
 
 export interface FieldDef {
   /** Clé stable : ne change pas quand on renomme le champ. */
@@ -32,6 +35,8 @@ export interface FieldDef {
   targetTypeId?: string | null
   /** Regroupement visuel dans le formulaire. */
   section?: string
+  /** La valeur peut changer selon la date (ex. allégeance, statut). */
+  temporal?: boolean
 }
 
 /** Étape d'un arc ou d'une liste ordonnée (champ de type `steps`). */
@@ -117,8 +122,47 @@ export interface Entity extends EntitySummary {
 
 export interface Lifespan {
   id: string
-  birth: number | null
-  death: number | null
+  birth: WorldDate | null
+  death: WorldDate | null
+}
+
+export type TrackKind = 'world' | 'story' | 'character' | 'custom'
+
+/** Piste de la frise chronologique. */
+export interface Track {
+  id: string
+  name: string
+  color: string
+  kind: TrackKind
+  /** Pour une piste de personnage : la fiche suivie. */
+  entityId: string | null
+  sort: number
+  hidden: boolean
+}
+
+/** Événement placé sur la frise (fiche de type Événement). */
+export interface TimelineEvent {
+  id: string
+  name: string
+  start: WorldDate | null
+  end: WorldDate | null
+  trackId: string | null
+  parentId: string | null
+  locationId: string | null
+  participants: string[]
+}
+
+export interface TimelineData {
+  events: TimelineEvent[]
+  lives: Lifespan[]
+}
+
+/** Incohérence détectée dans le lore. */
+export interface Issue {
+  id: string
+  severity: 'error' | 'warning'
+  message: string
+  entityIds: string[]
 }
 
 export interface EntityPatch {
@@ -145,7 +189,7 @@ export type FieldOp = 'eq' | 'contains' | 'gt' | 'lt' | 'empty' | 'notempty'
 export interface FieldFilter {
   key: string
   op: FieldOp
-  value?: string | number | boolean
+  value?: string | number | boolean | WorldDate
 }
 
 export const FREE_TYPE = '__free__'
@@ -157,8 +201,12 @@ export interface SearchQuery {
   /** La fiche doit avoir TOUS ces tags. */
   tagIds?: string[]
   fieldFilters?: FieldFilter[]
-  /** Fiches « vivantes » à cette année : naissance ≤ année et (pas de mort ou mort ≥ année). */
+  /** Ancien filtre « vivant en l'année N » (conservé pour les recherches enregistrées). */
   aliveAt?: number
+  /** Date à laquelle on évalue les champs qui évoluent dans le temps. */
+  at?: WorldDate
+  /** Avec `at` : seulement les fiches nées et pas encore mortes à cette date. */
+  aliveOnly?: boolean
 }
 
 export interface SearchResult {
@@ -226,6 +274,17 @@ export interface StoryApi {
     list(entityId?: string): Promise<Relation[]>
     save(relation: Relation): Promise<Relation>
     remove(id: string): Promise<void>
+  }
+  calendar: {
+    get(): Promise<Calendar>
+    save(calendar: Calendar): Promise<Calendar>
+  }
+  timeline: {
+    tracks(): Promise<Track[]>
+    saveTrack(track: Track): Promise<Track>
+    removeTrack(id: string): Promise<void>
+    data(): Promise<TimelineData>
+    issues(): Promise<Issue[]>
   }
   tags: {
     list(): Promise<Tag[]>

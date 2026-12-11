@@ -1,9 +1,9 @@
 import type Database from 'better-sqlite3'
 import type { FieldDef } from '@shared/types'
-import { ARC_STEPS_FIELD, BUILTIN_RELATION_TYPES, BUILTIN_TYPES } from './builtinTypes'
+import { ARC_STEPS_FIELD, BUILTIN_RELATION_TYPES, BUILTIN_TRACKS, BUILTIN_TYPES } from './builtinTypes'
 
 /** Version du schéma de la base. À incrémenter avec une nouvelle migration. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const MIGRATIONS: Record<number, string | ((db: Database.Database) => void)> = {
   1: `
@@ -117,6 +117,75 @@ const MIGRATIONS: Record<number, string | ((db: Database.Database) => void)> = {
         db.prepare("UPDATE entity_types SET fields = ? WHERE id = 'character'").run(JSON.stringify(fields))
       }
     }
+  },
+
+  // Phase 3 : chronologie (pistes, dates complètes, champs temporels).
+  3: (db) => {
+    db.exec(`
+      CREATE TABLE tracks (
+        id        TEXT PRIMARY KEY,
+        name      TEXT NOT NULL,
+        color     TEXT NOT NULL DEFAULT '#888888',
+        kind      TEXT NOT NULL DEFAULT 'custom',
+        entity_id TEXT REFERENCES entities(id) ON DELETE CASCADE,
+        sort      INTEGER NOT NULL DEFAULT 0,
+        hidden    INTEGER NOT NULL DEFAULT 0
+      );
+    `)
+    const types = db.prepare('SELECT id, fields FROM entity_types').all() as { id: string; fields: string }[]
+    const updateType = db.prepare('UPDATE entity_types SET fields = ? WHERE id = ?')
+    const dateKeys = new Map<string, string[]>()
+    for (const t of types) {
+      const fields = JSON.parse(t.fields) as FieldDef[]
+      dateKeys.set(t.id, fields.filter((f) => f.kind === 'date').map((f) => f.key))
+      let changed = false
+      // Les dates ne sont plus limitées à l'année : on retire « (année) » des libellés fournis.
+      for (const f of fields) {
+        if (f.kind === 'date' && / \(année\)$/.test(f.label)) {
+          f.label = f.label.replace(/ \(année\)$/, '')
+          changed = true
+        }
+      }
+      if (t.id === 'character') {
+        for (const f of fields) {
+          if ((f.key === 'faction' || f.key === 'status') && !f.temporal) {
+            f.temporal = true
+            changed = true
+          }
+        }
+      }
+      if (t.id === 'event') {
+        const at = Math.max(0, fields.findIndex((f) => f.key === 'end') + 1)
+        const extra: FieldDef[] = []
+        if (!fields.some((f) => f.key === 'track')) extra.push({ key: 'track', label: 'Piste de la frise', kind: 'track' })
+        if (!fields.some((f) => f.key === 'parent')) extra.push({ key: 'parent', label: 'Fait partie de', kind: 'link', targetTypeId: 'event' })
+        if (extra.length) {
+          fields.splice(at, 0, ...extra)
+          changed = true
+        }
+      }
+      if (changed) updateType.run(JSON.stringify(fields), t.id)
+    }
+    // Les anciennes dates (un simple nombre = une année) deviennent { y: année }.
+    const entities = db.prepare('SELECT id, type_id, fields FROM entities WHERE type_id IS NOT NULL').all() as {
+      id: string
+      type_id: string
+      fields: string
+    }[]
+    const updateEntity = db.prepare('UPDATE entities SET fields = ? WHERE id = ?')
+    for (const e of entities) {
+      const keys = dateKeys.get(e.type_id) ?? []
+      if (!keys.length) continue
+      const fields = JSON.parse(e.fields) as Record<string, unknown>
+      let changed = false
+      for (const k of keys) {
+        if (typeof fields[k] === 'number') {
+          fields[k] = { y: Math.round(fields[k] as number) }
+          changed = true
+        }
+      }
+      if (changed) updateEntity.run(JSON.stringify(fields), e.id)
+    }
   }
 }
 
@@ -150,4 +219,9 @@ export function migrate(db: Database.Database): void {
      VALUES (@id, @label, @inverseLabel, @color, @family, 1, @sort)`
   )
   for (const r of BUILTIN_RELATION_TYPES) insertRel.run(r)
+
+  const insertTrack = db.prepare(
+    `INSERT OR IGNORE INTO tracks (id, name, color, kind, entity_id, sort, hidden) VALUES (@id, @name, @color, @kind, NULL, @sort, 0)`
+  )
+  for (const t of BUILTIN_TRACKS) insertTrack.run(t)
 }

@@ -79,8 +79,8 @@ test('champs liens = rétroliens, filtres par champ, type et tag', () => {
   assert.deepEqual(s.search({ aliveAt: 320 }).map((r) => r.entity.name), ['Aldric', 'Brune'])
   assert.deepEqual(s.search({ aliveAt: 400 }).map((r) => r.entity.name), ['Aldric'])
   assert.deepEqual(
-    s.lifespans().sort((x, y) => (x.birth ?? 0) - (y.birth ?? 0)).map((l) => [l.birth, l.death]),
-    [[250, null], [310, 360]]
+    s.lifespans().sort((x, y) => (x.birth?.y ?? 0) - (y.birth?.y ?? 0)).map((l) => [l.birth, l.death]),
+    [[{ y: 250 }, null], [{ y: 310 }, { y: 360 }]]
   )
 
   const tag = s.saveTag({ id: '', name: 'Héros', color: '#f00' })
@@ -204,20 +204,27 @@ test('relations : types fournis, sens, doublons, suppression en cascade', () => 
   assert.equal(s.listRelations().length, 0)
 })
 
-test('migration : un projet au schéma 1 passe au schéma 2', () => {
+test('migration : un projet au schéma 1 passe au dernier schéma', () => {
   const root = mkdtempSync(join(tmpdir(), 'sm-mig-'))
   const pm = new ProjectManager(root)
   const info = pm.create('Ancien', '')
   // On simule une base créée par la version 1 : on retire ce que la v2 a ajouté.
   pm.open(info.id)
   const db = pm.store.db
-  db.exec('DROP TABLE relations; DROP TABLE relation_types;')
+  db.exec('DROP TABLE relations; DROP TABLE relation_types; DROP TABLE tracks;')
+  // Ancien format : les dates étaient de simples années.
+  const old = pm.store.createEntity('character', 'Ancien')
+  db.prepare('UPDATE entities SET fields = ? WHERE id = ?').run(JSON.stringify({ birth: 120, death: 180, status: 'Mort' }), old.id)
   const row = db.prepare("SELECT fields FROM entity_types WHERE id = 'character'").get() as { fields: string }
   db.prepare("UPDATE entity_types SET fields = ? WHERE id = 'character'").run(JSON.stringify(JSON.parse(row.fields).filter((f: { key: string }) => f.key !== 'arcSteps')))
   db.pragma('user_version = 1')
   pm.close()
   pm.open(info.id)
-  assert.equal(pm.store.db.pragma('user_version', { simple: true }), 2)
+  assert.equal(pm.store.db.pragma('user_version', { simple: true }), 3)
+  assert.deepEqual(pm.store.getEntity(old.id)!.fields, { birth: { y: 120 }, death: { y: 180 }, status: 'Mort' })
+  assert.deepEqual(pm.store.listTracks().map((t) => t.id), ['world', 'story'])
+  assert.ok(pm.store.getType('event')!.fields.some((f) => f.key === 'track'))
+  assert.ok(pm.store.getType('character')!.fields.find((f) => f.key === 'faction')!.temporal)
   assert.equal(pm.store.listRelationTypes().length, 8)
   assert.ok(pm.store.getType('character')!.fields.some((f) => f.key === 'arcSteps'))
 })

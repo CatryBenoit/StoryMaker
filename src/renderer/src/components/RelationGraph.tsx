@@ -57,7 +57,7 @@ export function RelationGraph({ focusId }: { focusId?: string }) {
       return
     }
     api.entities.lifespans().then((spans) => {
-      const out = spans.filter((l) => (l.birth != null && l.birth > year) || (l.death != null && l.death < year)).map((l) => l.id)
+      const out = spans.filter((l) => (l.birth != null && l.birth.y > year) || (l.death != null && l.death.y < year)).map((l) => l.id)
       setNotAlive(new Set(out))
     })
   }, [year, state.entities])

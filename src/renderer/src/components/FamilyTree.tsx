@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Lifespan, Relation } from '@shared/types'
 import { api, assetUrl, errorMessage } from '../api'
 import { buildFamilyTree, peopleWithFamily, PERSON_H, PERSON_W } from '../familyLayout'
+import { formatDate } from '@shared/calendar'
 import { typeLook, useWorkspace, ws } from '../state'
 import { ui } from './Dialogs'
 import { EntityPicker } from './EntityPicker'
@@ -71,9 +72,11 @@ export function FamilyTree({ focusId }: { focusId?: string }) {
   const years = (id: string) => {
     const l = spans.get(id)
     if (!l) return ''
-    if (l.birth != null && l.death != null) return `${l.birth} – ${l.death}`
-    if (l.birth != null) return `né(e) en ${l.birth}`
-    return `† ${l.death}`
+    // Sur l'arbre, l'année suffit.
+    const y = (d: { y: number }) => formatDate({ y: d.y }, state.calendar)
+    if (l.birth && l.death) return `${y(l.birth)} – ${y(l.death)}`
+    if (l.birth) return `né(e) en ${y(l.birth)}`
+    return l.death ? `† ${y(l.death)}` : ''
   }
 
   return (

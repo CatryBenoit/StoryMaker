@@ -22,6 +22,8 @@ export const api: StoryApi = {
   types: group('types'),
   entities: group('entities'),
   relations: group('relations'),
+  calendar: group('calendar'),
+  timeline: group('timeline'),
   tags: group('tags'),
   search: group('search'),
   assets: group('assets')

@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { join, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AssetKind, EntityPatch, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag } from '@shared/types'
+import type { Calendar } from '@shared/calendar'
+import type { AssetKind, EntityPatch, EntityType, ImportMode, Relation, RelationType, SavedSearch, SearchQuery, Tag, Track } from '@shared/types'
 import { ARCHIVE_EXTENSION, ProjectManager } from './projects'
 import { IMAGE_EXTENSIONS } from './store'
 
@@ -107,6 +108,19 @@ function registerIpc(): void {
     list: (entityId?: string) => store().listRelations(entityId),
     save: (r: Relation) => store().saveRelation(r),
     remove: (id: string) => store().removeRelation(id)
+  })
+
+  expose('calendar', {
+    get: () => store().calendar(),
+    save: (c: Calendar) => store().saveCalendar(c)
+  })
+
+  expose('timeline', {
+    tracks: () => store().listTracks(),
+    saveTrack: (t: Track) => store().saveTrack(t),
+    removeTrack: (id: string) => store().removeTrack(id),
+    data: () => store().timelineData(),
+    issues: () => store().issues()
   })
 
   expose('tags', {

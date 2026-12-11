@@ -16,13 +16,19 @@ import type {
   SavedSearch,
   SearchQuery,
   SearchResult,
+  Issue,
   Lifespan,
   Relation,
   RelationType,
   Step,
-  Tag
+  Tag,
+  TimelineData,
+  TimelineEvent,
+  Track
 } from '@shared/types'
 import { FREE_TYPE } from '@shared/types'
+import type { Calendar, WorldDate } from '@shared/calendar'
+import { allValues, asWorldDate, formatDate, isWithin, normalizeCalendar, toDay, valueAt } from '@shared/calendar'
 import { migrate } from './schema'
 import { extractMentions, toPlainText } from './richtext'
 
@@ -335,9 +341,12 @@ export class ProjectStore {
     // Texte des champs simples, pour qu'ils soient trouvés par la recherche.
     const fieldText: string[] = []
     for (const def of type?.fields ?? []) {
-      const v = fields[def.key]
-      if (typeof v === 'string' && (def.kind === 'text' || def.kind === 'longtext' || def.kind === 'select')) fieldText.push(v)
-      if (typeof v === 'number') fieldText.push(String(v))
+      const raw = fields[def.key]
+      for (const v of allValues(raw)) {
+        if (typeof v === 'string' && (def.kind === 'text' || def.kind === 'longtext' || def.kind === 'select')) fieldText.push(v)
+        if (typeof v === 'number') fieldText.push(String(v))
+      }
+      const v = raw
       if (def.kind === 'steps' && Array.isArray(v)) {
         for (const st of v as Step[]) fieldText.push([st.title, st.when, st.note].filter(Boolean).join(' '))
       }
@@ -354,8 +363,8 @@ export class ProjectStore {
     }
     for (const def of type?.fields ?? []) {
       if (def.kind !== 'link' && def.kind !== 'links') continue
-      const v = fields[def.key]
-      const targets = Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []
+      // Un champ temporel peut viser plusieurs fiches au fil du temps : toutes comptent.
+      const targets = allValues(fields[def.key]).flatMap((v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []))
       for (const t of new Set(targets)) {
         if (typeof t === 'string' && t !== id) insert.run(id, t, 'field', null, `Champ « ${def.label} »`)
       }
@@ -393,8 +402,205 @@ export class ProjectStore {
          FROM entities WHERE birth IS NOT NULL OR death IS NOT NULL`
       )
       .all() as { id: string; birth: unknown; death: unknown }[]
-    const num = (v: unknown) => (typeof v === 'number' ? v : null)
-    return rows.map((r) => ({ id: r.id, birth: num(r.birth), death: num(r.death) }))
+    const parse = (v: unknown) => asWorldDate(typeof v === 'string' ? parseJson<unknown>(v, null) : v)
+    return rows.map((r) => ({ id: r.id, birth: parse(r.birth), death: parse(r.death) })).filter((l) => l.birth || l.death)
+  }
+
+  // ───────────── Calendrier ─────────────
+
+  calendar(): Calendar {
+    return normalizeCalendar(parseJson<Partial<Calendar> | null>(this.getMeta('calendar'), null))
+  }
+
+  saveCalendar(cal: Calendar): Calendar {
+    const clean = normalizeCalendar(cal)
+    this.setMeta('calendar', JSON.stringify(clean))
+    this.touch()
+    return clean
+  }
+
+  // ───────────── Frise chronologique ─────────────
+
+  listTracks(): Track[] {
+    return (
+      this.db.prepare('SELECT * FROM tracks ORDER BY sort, name').all() as {
+        id: string
+        name: string
+        color: string
+        kind: Track['kind']
+        entity_id: string | null
+        sort: number
+        hidden: number
+      }[]
+    ).map((r) => ({ id: r.id, name: r.name, color: r.color, kind: r.kind, entityId: r.entity_id, sort: r.sort, hidden: r.hidden === 1 }))
+  }
+
+  saveTrack(t: Track): Track {
+    const id = t.id || randomUUID()
+    const sort =
+      typeof t.sort === 'number' && t.id
+        ? t.sort
+        : (this.db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM tracks').get() as { s: number }).s
+    const kind = t.kind === 'character' && t.entityId ? 'character' : t.kind === 'world' || t.kind === 'story' ? t.kind : 'custom'
+    this.db
+      .prepare(
+        `INSERT INTO tracks (id, name, color, kind, entity_id, sort, hidden) VALUES (@id, @name, @color, @kind, @entity, @sort, @hidden)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color, sort = excluded.sort, hidden = excluded.hidden`
+      )
+      .run({
+        id,
+        name: t.name.trim() || 'Piste',
+        color: t.color || '#888888',
+        kind,
+        entity: kind === 'character' ? t.entityId : null,
+        sort,
+        hidden: t.hidden ? 1 : 0
+      })
+    this.touch()
+    return this.listTracks().find((x) => x.id === id)!
+  }
+
+  /** Supprime une piste ; ses événements retournent sur « Histoire du monde ». */
+  removeTrack(id: string): void {
+    if (id === 'world' || id === 'story') throw new Error('Les pistes fournies peuvent être masquées mais pas supprimées.')
+    this.db.prepare('DELETE FROM tracks WHERE id = ?').run(id)
+    const rows = this.db.prepare("SELECT id, fields FROM entities WHERE json_extract(fields, '$.track') = ?").all(id) as {
+      id: string
+      fields: string
+    }[]
+    for (const r of rows) {
+      const f = parseJson<Record<string, unknown>>(r.fields, {})
+      delete f.track
+      this.db.prepare('UPDATE entities SET fields = ? WHERE id = ?').run(JSON.stringify(f), r.id)
+    }
+    this.touch()
+  }
+
+  timelineData(): TimelineData {
+    const rows = this.db.prepare("SELECT id, name, fields FROM entities WHERE type_id = 'event'").all() as {
+      id: string
+      name: string
+      fields: string
+    }[]
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+    const events: TimelineEvent[] = rows.map((r) => {
+      const f = parseJson<Record<string, unknown>>(r.fields, {})
+      return {
+        id: r.id,
+        name: r.name,
+        start: asWorldDate(f.start),
+        end: asWorldDate(f.end),
+        trackId: str(f.track),
+        parentId: str(f.parent),
+        locationId: str(f.location),
+        participants: Array.isArray(f.participants) ? (f.participants.filter((x) => typeof x === 'string') as string[]) : []
+      }
+    })
+    return { events, lives: this.lifespans() }
+  }
+
+  /** Détecte les incohérences de dates entre fiches, événements et relations. */
+  issues(): Issue[] {
+    const cal = this.calendar()
+    const out: Issue[] = []
+    const names = new Map((this.db.prepare('SELECT id, name FROM entities').all() as { id: string; name: string }[]).map((r) => [r.id, r.name]))
+    const n = (id: string) => `« ${names.get(id) ?? '?'} »`
+    const { events, lives } = this.timelineData()
+    const life = new Map(lives.map((l) => [l.id, l]))
+    const start = (d: WorldDate) => toDay(d, cal, 'start')
+    const end = (d: WorldDate) => toDay(d, cal, 'end')
+    const fmt = (d: WorldDate) => formatDate(d, cal)
+
+    for (const l of lives) {
+      if (l.birth && l.death && start(l.death) < start(l.birth)) {
+        out.push({ id: `life:${l.id}`, severity: 'error', message: `${n(l.id)} meurt (${fmt(l.death)}) avant sa naissance (${fmt(l.birth)}).`, entityIds: [l.id] })
+      }
+    }
+
+    const evById = new Map(events.map((e) => [e.id, e]))
+    for (const e of events) {
+      if (e.start && e.end && end(e.end) < start(e.start)) {
+        out.push({ id: `ev-order:${e.id}`, severity: 'error', message: `L'événement ${n(e.id)} se termine avant d'avoir commencé.`, entityIds: [e.id] })
+      }
+      const eStart = e.start ?? e.end
+      const eEnd = e.end ?? e.start
+      if (!eStart || !eEnd) continue
+      // Participants morts ou pas encore nés.
+      for (const p of e.participants) {
+        const l = life.get(p)
+        if (l?.death && end(l.death) < start(eStart)) {
+          out.push({ id: `dead:${e.id}:${p}`, severity: 'error', message: `${n(p)} participe à ${n(e.id)} (${fmt(eStart)}) alors qu'il ou elle est mort(e) en ${fmt(l.death)}.`, entityIds: [p, e.id] })
+        }
+        if (l?.birth && start(l.birth) > end(eEnd)) {
+          out.push({ id: `unborn:${e.id}:${p}`, severity: 'error', message: `${n(p)} participe à ${n(e.id)} (${fmt(eStart)}) mais ne naît qu'en ${fmt(l.birth)}.`, entityIds: [p, e.id] })
+        }
+      }
+      // Événement « enfant » en dehors de son événement parent.
+      const parent = e.parentId ? evById.get(e.parentId) : undefined
+      const pStart = parent?.start ?? parent?.end
+      const pEnd = parent?.end ?? parent?.start
+      if (parent && pStart && pEnd && (start(eStart) < start(pStart) || end(eEnd) > end(pEnd))) {
+        out.push({ id: `nest:${e.id}`, severity: 'warning', message: `${n(e.id)} fait partie de ${n(parent.id)} mais se déroule en dehors de ses dates.`, entityIds: [e.id, parent.id] })
+      }
+    }
+
+    // Même personnage à deux endroits en même temps.
+    const placeParent = new Map<string, string>()
+    for (const r of this.db.prepare("SELECT id, json_extract(fields, '$.parent') AS parent FROM entities WHERE type_id = 'place'").all() as {
+      id: string
+      parent: string | null
+    }[]) {
+      if (typeof r.parent === 'string') placeParent.set(r.id, r.parent)
+    }
+    const inside = (a: string, b: string) => {
+      let cur: string | undefined = a
+      for (let i = 0; cur && i < 50; i++) {
+        if (cur === b) return true
+        cur = placeParent.get(cur)
+      }
+      return false
+    }
+    const located = events.filter((e) => e.locationId && (e.start || e.end))
+    for (let i = 0; i < located.length; i++) {
+      for (let j = i + 1; j < located.length; j++) {
+        const a = located[i]
+        const b = located[j]
+        if (a.locationId === b.locationId || inside(a.locationId!, b.locationId!) || inside(b.locationId!, a.locationId!)) continue
+        const overlap = start(a.start ?? a.end!) <= end(b.end ?? b.start!) && start(b.start ?? b.end!) <= end(a.end ?? a.start!)
+        if (!overlap) continue
+        for (const p of a.participants.filter((x) => b.participants.includes(x))) {
+          out.push({
+            id: `twice:${p}:${a.id}:${b.id}`,
+            severity: 'error',
+            message: `${n(p)} est à deux endroits en même temps : ${n(a.id)} à ${n(a.locationId!)} et ${n(b.id)} à ${n(b.locationId!)}.`,
+            entityIds: [p, a.id, b.id]
+          })
+        }
+      }
+    }
+
+    // Relations datées et dates de vie (les relations sont saisies en années).
+    const types = new Map(this.listRelationTypes().map((t) => [t.id, t]))
+    for (const r of this.listRelations()) {
+      const t = types.get(r.typeId)
+      for (const who of [r.fromId, r.toId]) {
+        const l = life.get(who)
+        if (r.start != null && l?.birth && r.start < l.birth.y) {
+          out.push({ id: `rel-birth:${r.id}:${who}`, severity: 'warning', message: `La relation « ${t?.label ?? '?'} » entre ${n(r.fromId)} et ${n(r.toId)} commence en ${r.start}, avant la naissance de ${n(who)} (${fmt(l.birth)}).`, entityIds: [r.fromId, r.toId] })
+        }
+        if (r.start != null && l?.death && r.start > l.death.y) {
+          out.push({ id: `rel-death:${r.id}:${who}`, severity: 'warning', message: `La relation « ${t?.label ?? '?'} » entre ${n(r.fromId)} et ${n(r.toId)} commence en ${r.start}, après la mort de ${n(who)} (${fmt(l.death)}).`, entityIds: [r.fromId, r.toId] })
+        }
+      }
+      if (t?.family === 'parent') {
+        const pb = life.get(r.fromId)?.birth
+        const cb = life.get(r.toId)?.birth
+        if (pb && cb && start(pb) >= start(cb)) {
+          out.push({ id: `parent-age:${r.id}`, severity: 'error', message: `${n(r.fromId)} (né(e) en ${fmt(pb)}) ne peut pas être parent de ${n(r.toId)} (né(e) en ${fmt(cb)}).`, entityIds: [r.fromId, r.toId] })
+        }
+      }
+    }
+    return out
   }
 
   // ───────────── Relations ─────────────
@@ -578,21 +784,24 @@ export class ProjectStore {
     if (query.tagIds?.length) {
       candidates = candidates.filter((e) => query.tagIds!.every((t) => e.tagIds.includes(t)))
     }
-    if (typeof query.aliveAt === 'number' && !Number.isNaN(query.aliveAt)) {
-      const year = query.aliveAt
-      const fieldsOf = this.db.prepare('SELECT fields FROM entities WHERE id = ?')
+    // « À la date » : l'ancien filtre aliveAt (une année) équivaut à { at: { y }, aliveOnly: true }.
+    const legacyYear = typeof query.aliveAt === 'number' && Number.isFinite(query.aliveAt) ? query.aliveAt : null
+    const at = asWorldDate(query.at) ?? (legacyYear != null ? { y: legacyYear } : null)
+    const aliveOnly = !!at && (query.aliveOnly || legacyYear != null)
+    const cal = this.calendar()
+    const fieldsOf = this.db.prepare('SELECT fields FROM entities WHERE id = ?')
+    const fieldsFor = (id: string) => parseJson<Record<string, unknown>>((fieldsOf.get(id) as { fields: string }).fields, {})
+    if (aliveOnly && at) {
       candidates = candidates.filter((e) => {
-        const f = parseJson<Record<string, unknown>>((fieldsOf.get(e.id) as { fields: string }).fields, {})
-        const birth = typeof f.birth === 'number' ? f.birth : null
-        const death = typeof f.death === 'number' ? f.death : null
-        return birth !== null && birth <= year && (death === null || death >= year)
+        const f = fieldsFor(e.id)
+        const birth = asWorldDate(f.birth)
+        return !!birth && isWithin(at, birth, asWorldDate(f.death), cal)
       })
     }
     if (query.fieldFilters?.length) {
-      const fieldsOf = this.db.prepare('SELECT fields FROM entities WHERE id = ?')
       candidates = candidates.filter((e) => {
-        const fields = parseJson<Record<string, unknown>>((fieldsOf.get(e.id) as { fields: string }).fields, {})
-        return query.fieldFilters!.every((f) => matchField(fields[f.key], f))
+        const fields = fieldsFor(e.id)
+        return query.fieldFilters!.every((f) => matchField(valueAt(fields[f.key], at, cal), f, cal))
       })
     }
     return candidates.map((entity) => ({ entity, snippet: snippets.get(entity.id) ?? null }))
@@ -673,12 +882,21 @@ export class ProjectStore {
   }
 }
 
-function matchField(value: unknown, f: FieldFilter): boolean {
+function matchField(value: unknown, f: FieldFilter, cal: Calendar): boolean {
   const isEmpty = value == null || value === '' || (Array.isArray(value) && value.length === 0)
   if (f.op === 'empty') return isEmpty
   if (f.op === 'notempty') return !isEmpty
   if (isEmpty) return false
   const target = f.value
+  // Dates : on compare des périodes (une année entière, un mois, un jour).
+  const dv = typeof value === 'object' && !Array.isArray(value) ? asWorldDate(value) : null
+  if (dv) {
+    const dt = asWorldDate(target)
+    if (!dt) return false
+    if (f.op === 'gt') return toDay(dv, cal, 'start') > toDay(dt, cal, 'end')
+    if (f.op === 'lt') return toDay(dv, cal, 'end') < toDay(dt, cal, 'start')
+    return toDay(dv, cal, 'start') <= toDay(dt, cal, 'end') && toDay(dv, cal, 'end') >= toDay(dt, cal, 'start')
+  }
   if (Array.isArray(value)) {
     // Champ « liens multiples » : la fiche visée doit faire partie de la liste.
     return f.op === 'eq' || f.op === 'contains' ? value.includes(target) : false

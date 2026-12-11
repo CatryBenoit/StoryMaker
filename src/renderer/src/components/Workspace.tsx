@@ -7,7 +7,10 @@ import { matchEntities, typeLook, useWorkspace, ws, type ListFilter, type Worksp
 import { AdvancedSearch } from './AdvancedSearch'
 import { ui } from './Dialogs'
 import { EntityEditor } from './EntityEditor'
+import { CalendarEditor } from './CalendarEditor'
 import { FamilyTree } from './FamilyTree'
+import { IssuesView } from './IssuesView'
+import { Timeline } from './Timeline'
 import { RelationGraph } from './RelationGraph'
 import { SearchPalette } from './SearchPalette'
 import { TagManager } from './TagManager'
@@ -46,6 +49,9 @@ export function Workspace() {
         {state.view.kind === 'search' && <AdvancedSearch key={state.view.savedId ?? 'new'} savedId={state.view.savedId} />}
         {state.view.kind === 'graph' && <RelationGraph key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
         {state.view.kind === 'family' && <FamilyTree key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
+        {state.view.kind === 'timeline' && <Timeline key={state.view.focusId ?? 'all'} focusId={state.view.focusId} />}
+        {state.view.kind === 'calendar' && <CalendarEditor />}
+        {state.view.kind === 'issues' && <IssuesView />}
         {state.view.kind === 'none' && <Welcome state={state} />}
       </main>
       {paletteOpen && <SearchPalette onClose={() => setPaletteOpen(false)} />}
@@ -60,6 +66,17 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
     for (const e of state.entities) c.set(e.typeId ?? FREE_TYPE, (c.get(e.typeId ?? FREE_TYPE) ?? 0) + 1)
     return c
   }, [state.entities])
+
+  const [issueCount, setIssueCount] = useState(0)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api.timeline
+        .issues()
+        .then((i) => setIssueCount(i.length))
+        .catch(() => setIssueCount(0))
+    }, 300)
+    return () => clearTimeout(t)
+  }, [state.entities, state.relationsVersion, state.calendar])
 
   const listVisible = state.view.kind === 'entity' || state.view.kind === 'none'
   const isActive = (f: ListFilter) => listVisible && JSON.stringify(state.filter) === JSON.stringify(f)
@@ -146,6 +163,16 @@ function Sidebar({ state, onSearch, onManageTags }: { state: WorkspaceState; onS
 
       <div className="nav-section">
         <div className="nav-title">Vues</div>
+        <button className={`nav-item ${state.view.kind === 'timeline' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'timeline' })}>
+          <span className="nav-icon">⏳</span> Frise chronologique
+        </button>
+        <button className={`nav-item ${state.view.kind === 'calendar' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'calendar' })}>
+          <span className="nav-icon">📆</span> Calendrier
+        </button>
+        <button className={`nav-item ${state.view.kind === 'issues' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'issues' })}>
+          <span className="nav-icon">⚠</span> <span className="nav-label">Incohérences</span>
+          {issueCount > 0 && <span className="nav-badge">{issueCount}</span>}
+        </button>
         <button className={`nav-item ${state.view.kind === 'graph' ? 'active' : ''}`} onClick={() => ws.show({ kind: 'graph' })}>
           <span className="nav-icon">🕸️</span> Graphe des relations
         </button>

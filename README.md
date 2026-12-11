@@ -29,6 +29,8 @@ npm run typecheck
 | `src/preload/` | Pont sécurisé entre l'interface et le processus principal |
 | `src/renderer/` | Interface React (éditeur TipTap avec mentions `@`, graphe Cytoscape, arbre dagre) |
 | `src/renderer/src/familyLayout.ts` | Construction et disposition de l'arbre généalogique |
+| `src/renderer/src/timelineScale.ts` | Échelle de la frise (zoom, ères repliées, graduations) |
+| `src/shared/calendar.ts` | Calendrier du monde : dates, ères, lunes, jours de la semaine, champs qui évoluent dans le temps |
 | `src/shared/types.ts` | Types partagés et liste des appels disponibles |
 | `tests/` | Tests exécutés avec le Node d'Electron |
 
@@ -40,3 +42,7 @@ La variable `STORYMAKER_DATA_DIR` permet d'utiliser un autre dossier.
 
 Une mention `@` enregistre l'**identifiant** de la fiche, jamais son nom : renommer une fiche
 met donc à jour tous les textes qui la citent.
+
+Les dates sont enregistrées en **année / mois / jour** (`{ y, m?, d? }`) et non en nombre de jours :
+modifier le calendrier (durée d'un mois…) ne déplace donc pas les dates déjà saisies. Une date sans
+jour ou sans mois désigne toute la période (le mois, l'année).

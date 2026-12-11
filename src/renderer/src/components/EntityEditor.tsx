@@ -6,6 +6,7 @@ import { ui } from './Dialogs'
 import { FieldsForm } from './FieldsForm'
 import { Gallery } from './Gallery'
 import { RelationsPanel } from './RelationsPanel'
+import { StateAtDate } from './StateAtDate'
 import { RichEditor } from './RichEditor'
 import { TagInput } from './TagInput'
 
@@ -186,6 +187,15 @@ export function EntityEditor({ id }: { id: string }) {
             )}
           </div>
         </header>
+
+        <StateAtDate entity={entity} type={type} />
+        {entity.typeId === 'event' && (
+          <div className="row gap event-actions">
+            <button className="btn small" onClick={() => ws.show({ kind: 'timeline', focusId: id })}>
+              ⏳ Voir sur la frise
+            </button>
+          </div>
+        )}
 
         {type && type.fields.length > 0 && (
           <section className="editor-section">

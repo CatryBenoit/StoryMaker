@@ -12,12 +12,12 @@ export const BUILTIN_TYPES: EntityType[] = [
     sort: 0,
     fields: [
       { key: 'fullName', label: 'Nom complet', kind: 'text', section: 'Identité' },
-      { key: 'status', label: 'Statut', kind: 'select', options: ['Vivant', 'Mort', 'Disparu', 'Inconnu'], section: 'Identité' },
-      { key: 'birth', label: 'Naissance (année)', kind: 'date', section: 'Identité' },
-      { key: 'death', label: 'Mort (année)', kind: 'date', section: 'Identité' },
+      { key: 'status', label: 'Statut', kind: 'select', options: ['Vivant', 'Mort', 'Disparu', 'Inconnu'], section: 'Identité', temporal: true },
+      { key: 'birth', label: 'Naissance', kind: 'date', section: 'Identité' },
+      { key: 'death', label: 'Mort', kind: 'date', section: 'Identité' },
       { key: 'species', label: 'Espèce / peuple', kind: 'text', section: 'Identité' },
       { key: 'gender', label: 'Genre', kind: 'text', section: 'Identité' },
-      { key: 'faction', label: 'Faction', kind: 'link', targetTypeId: 'faction', section: 'Identité' },
+      { key: 'faction', label: 'Faction', kind: 'link', targetTypeId: 'faction', section: 'Identité', temporal: true },
       { key: 'birthplace', label: 'Lieu de naissance', kind: 'link', targetTypeId: 'place', section: 'Identité' },
       { key: 'appearance', label: 'Apparence', kind: 'longtext', section: 'Description' },
       { key: 'personality', label: 'Personnalité', kind: 'longtext', section: 'Description' },
@@ -57,7 +57,7 @@ export const BUILTIN_TYPES: EntityType[] = [
       { key: 'leader', label: 'Chef', kind: 'link', targetTypeId: 'character' },
       { key: 'seat', label: 'Siège', kind: 'link', targetTypeId: 'place' },
       { key: 'members', label: 'Membres', kind: 'links', targetTypeId: 'character' },
-      { key: 'founded', label: 'Fondation (année)', kind: 'date' },
+      { key: 'founded', label: 'Fondation', kind: 'date' },
       { key: 'goals', label: 'Objectifs', kind: 'longtext' },
       { key: 'ideology', label: 'Idéologie', kind: 'longtext' }
     ]
@@ -129,8 +129,10 @@ export const BUILTIN_TYPES: EntityType[] = [
     builtin: true,
     sort: 7,
     fields: [
-      { key: 'start', label: 'Début (année)', kind: 'date' },
-      { key: 'end', label: 'Fin (année)', kind: 'date' },
+      { key: 'start', label: 'Début', kind: 'date' },
+      { key: 'end', label: 'Fin', kind: 'date' },
+      { key: 'track', label: 'Piste de la frise', kind: 'track' },
+      { key: 'parent', label: 'Fait partie de', kind: 'link', targetTypeId: 'event' },
       { key: 'location', label: 'Lieu', kind: 'link', targetTypeId: 'place' },
       { key: 'participants', label: 'Participants', kind: 'links' },
       { key: 'consequences', label: 'Conséquences', kind: 'longtext' }
@@ -152,3 +154,9 @@ export const BUILTIN_RELATION_TYPES: RelationType[] = [
   { id: 'rival', label: 'Rival de', inverseLabel: null, color: '#f08c3a', family: null, builtin: true, sort: 6 },
   { id: 'mentor', label: 'Mentor de', inverseLabel: 'Élève de', color: '#6d9dc5', family: null, builtin: true, sort: 7 }
 ]
+
+/** Pistes de frise créées dans chaque projet. */
+export const BUILTIN_TRACKS = [
+  { id: 'world', name: 'Histoire du monde', color: '#d4a24c', kind: 'world', sort: 0 },
+  { id: 'story', name: 'Intrigue principale', color: '#6d9dc5', kind: 'story', sort: 1 }
+] as const
