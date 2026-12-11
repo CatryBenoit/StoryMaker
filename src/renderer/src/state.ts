@@ -1,0 +1,203 @@
+import { useSyncExternalStore } from 'react'
+import type { EntitySummary, EntityType, ProjectInfo, SavedSearch, Tag } from '@shared/types'
+import { api } from './api'
+
+export type ListFilter =
+  | { kind: 'all' }
+  | { kind: 'free' }
+  | { kind: 'type'; typeId: string }
+  | { kind: 'tag'; tagId: string }
+  | { kind: 'saved'; id: string }
+
+export type MainView =
+  | { kind: 'none' }
+  | { kind: 'entity'; id: string }
+  | { kind: 'types'; typeId?: string }
+  | { kind: 'search'; savedId?: string }
+
+export interface WorkspaceState {
+  project: ProjectInfo | null
+  types: EntityType[]
+  typeById: Map<string, EntityType>
+  entities: EntitySummary[]
+  entityById: Map<string, EntitySummary>
+  tags: Tag[]
+  saved: SavedSearch[]
+  filter: ListFilter
+  view: MainView
+  history: MainView[]
+}
+
+const empty: WorkspaceState = {
+  project: null,
+  types: [],
+  typeById: new Map(),
+  entities: [],
+  entityById: new Map(),
+  tags: [],
+  saved: [],
+  filter: { kind: 'all' },
+  view: { kind: 'none' },
+  history: []
+}
+
+/**
+ * État global de l'espace de travail. Les mentions @ s'y abonnent pour
+ * afficher en direct le nom actuel des fiches.
+ */
+class WorkspaceStore {
+  private state: WorkspaceState = empty
+  private listeners = new Set<() => void>()
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn)
+    return () => this.listeners.delete(fn)
+  }
+
+  get = (): WorkspaceState => this.state
+
+  private set(patch: Partial<WorkspaceState>): void {
+    const next = { ...this.state, ...patch }
+    if (patch.types) next.typeById = new Map(patch.types.map((t) => [t.id, t]))
+    if (patch.entities) next.entityById = new Map(patch.entities.map((e) => [e.id, e]))
+    this.state = next
+    this.listeners.forEach((l) => l())
+  }
+
+  async load(project: ProjectInfo): Promise<void> {
+    const [types, entities, tags, saved] = await Promise.all([
+      api.types.list(),
+      api.entities.list(),
+      api.tags.list(),
+      api.search.listSaved()
+    ])
+    this.set({ ...empty, project, types, entities, tags, saved })
+  }
+
+  reset(): void {
+    this.set({ ...empty })
+  }
+
+  async reloadTypes(): Promise<void> {
+    this.set({ types: await api.types.list() })
+  }
+
+  async reloadTags(): Promise<void> {
+    this.set({ tags: await api.tags.list() })
+  }
+
+  async reloadSaved(): Promise<void> {
+    this.set({ saved: await api.search.listSaved() })
+  }
+
+  async reloadEntities(): Promise<void> {
+    this.set({ entities: await api.entities.list() })
+  }
+
+  upsertEntity(e: EntitySummary): void {
+    const summary: EntitySummary = {
+      id: e.id,
+      typeId: e.typeId,
+      name: e.name,
+      aliases: e.aliases,
+      portrait: e.portrait,
+      tagIds: e.tagIds,
+      updatedAt: e.updatedAt
+    }
+    const list = this.state.entities.filter((x) => x.id !== e.id)
+    list.push(summary)
+    list.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+    this.set({ entities: list })
+  }
+
+  /** Mise à jour immédiate (avant l'enregistrement), pour que les mentions suivent la frappe. */
+  patchEntity(id: string, patch: Partial<EntitySummary>): void {
+    const cur = this.state.entityById.get(id)
+    if (cur) this.upsertEntity({ ...cur, ...patch })
+  }
+
+  removeEntity(id: string): void {
+    this.set({
+      entities: this.state.entities.filter((e) => e.id !== id),
+      history: this.state.history.filter((v) => !(v.kind === 'entity' && v.id === id)),
+      view: this.state.view.kind === 'entity' && this.state.view.id === id ? { kind: 'none' } : this.state.view
+    })
+  }
+
+  setFilter(filter: ListFilter): void {
+    this.set({ filter })
+  }
+
+  show(view: MainView): void {
+    const cur = this.state.view
+    if (JSON.stringify(cur) === JSON.stringify(view)) return
+    const history = cur.kind === 'none' ? this.state.history : [...this.state.history, cur].slice(-50)
+    this.set({ view, history })
+  }
+
+  openEntity = (id: string): void => this.show({ kind: 'entity', id })
+
+  back(): void {
+    const history = [...this.state.history]
+    const prev = history.pop()
+    if (prev) this.set({ view: prev, history })
+  }
+}
+
+export const ws = new WorkspaceStore()
+
+export function useWorkspace(): WorkspaceState {
+  return useSyncExternalStore(ws.subscribe, ws.get)
+}
+
+/** Nom affiché d'une mention : l'alias choisi s'il existe encore, sinon le nom actuel. */
+export function displayName(e: EntitySummary | undefined, alias: string | null | undefined): string {
+  if (!e) return alias || 'lien cassé'
+  if (alias && e.aliases.includes(alias)) return alias
+  return e.name
+}
+
+export const FREE_LOOK = { icon: '📝', color: '#9aa0a6', name: 'Fiche libre' }
+
+export function typeLook(state: WorkspaceState, typeId: string | null): { icon: string; color: string; name: string } {
+  if (!typeId) return FREE_LOOK
+  return state.typeById.get(typeId) ?? FREE_LOOK
+}
+
+/** Recherche approximative sur le nom et les alias (insensible aux accents et à la casse). */
+export function normalize(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
+export interface NameMatch {
+  entity: EntitySummary
+  /** Alias qui a correspondu (null si c'est le nom). */
+  alias: string | null
+  score: number
+}
+
+export function matchEntities(entities: EntitySummary[], query: string, limit = 8, typeId?: string | null): NameMatch[] {
+  const q = normalize(query.trim())
+  const out: NameMatch[] = []
+  for (const e of entities) {
+    if (typeId && e.typeId !== typeId) continue
+    if (!q) {
+      out.push({ entity: e, alias: null, score: 0 })
+      continue
+    }
+    const candidates: [string, string | null][] = [[e.name, null], ...e.aliases.map((a): [string, string] => [a, a])]
+    let best: NameMatch | null = null
+    for (const [label, alias] of candidates) {
+      const n = normalize(label)
+      const idx = n.indexOf(q)
+      if (idx < 0) continue
+      const wordStart = idx === 0 || /[\s'’-]/.test(n[idx - 1])
+      const score = (idx === 0 ? 3 : wordStart ? 2 : 1) + (alias ? 0 : 0.5)
+      if (!best || score > best.score) best = { entity: e, alias, score }
+    }
+    if (best) out.push(best)
+  }
+  if (!q) out.sort((a, b) => b.entity.updatedAt - a.entity.updatedAt)
+  else out.sort((a, b) => b.score - a.score || a.entity.name.localeCompare(b.entity.name, 'fr'))
+  return out.slice(0, limit)
+}
